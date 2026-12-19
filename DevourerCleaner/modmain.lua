@@ -21,11 +21,21 @@ local TIMED_DAYS    = cfg("dcl_timed_days", 0)   -- 定时清除：0=关闭
 local COUNT_DAYS    = cfg("dcl_count_days", 3)   -- 计时清除：0=关闭
 local SAFE_DIST     = cfg("dcl_safe_distance", 25)
 local STACK_ENABLED = cfg("dcl_stack", false)
-local STACK_PLAYER_DROP = cfg("dcl_stack_player_drop", false)
+local STACK_PLAYER_DROP = cfg("dcl_stack_player_drop", 0) -- 0=永不合并 / 1=10秒保护后 / 2=立刻合并
 local DANGER_MODE   = cfg("dcl_danger", false)
 local DEBUG_LOG     = cfg("dcl_debug_log", false) -- 调试日志：默认关闭
 
 -- 调试日志输出：仅在开启时写入游戏日志（print → client_log.txt / 服务端日志），不影响玩家播报
+-- 玩家丢弃物三态名称（兼容旧布尔配置：true 视为 1）
+local function DropModeName(v)
+    if v == true or v == 1 then
+        return "10秒保护后合堆"
+    elseif v == 2 then
+        return "立刻合堆"
+    end
+    return "永不自动合堆"
+end
+
 local function DLog(fmt, ...)
     if DEBUG_LOG then
         GLOBAL.print("[吞噬清理·调试] " .. GLOBAL.string.format(fmt, ...))
@@ -264,6 +274,6 @@ AddSimPostInit(function()
     -- 堆叠子系统（独立开关，装不装都不影响清理）
     if STACK_ENABLED then
         GLOBAL.pcall(function() Stacker.Install({ stackPlayerDrop = STACK_PLAYER_DROP, debug = DEBUG_LOG }) end)
-        DLog("自动堆叠已安装（玩家丢弃物参与堆叠=%s）", STACK_PLAYER_DROP and "开" or "关")
+        DLog("自动堆叠已安装（玩家丢弃物=%s）", DropModeName(STACK_PLAYER_DROP))
     end
 end)

@@ -1,20 +1,23 @@
 --[[
 吞噬清理 · 自动堆叠子系统（可选，默认关闭）
 ================================================
-只做两件安全的事：
+只做安全的事：
   1) 玩家周围扫描合堆：找附近同类可堆叠物品合并，减少实体数；
-  2) FlingItem hook：掉落物 0.4 秒后就近合堆。
-不接 Beard/Trader 等扩展 hook（签名跨版本不稳，收益低）。
+  2) FlingItem hook：掉落物 0.4 秒后就近合堆；
+  3) 玩家丢弃物三态处理（dcl_stack_player_drop）：
+       0 = 关闭：玩家丢弃物永不参与任何自动合堆（默认）
+       1 = 开启：丢弃后保护 10 秒，之后允许合堆（等下次 30 秒扫描或掉落触发）
+       2 = 开启：丢弃后立刻就近合堆（无保护期）
+     注意：原版部分物品（犬牙、腐烂食物、怪物肉、藤壶、万圣糖果、冬季盛宴料理、
+     针刺等）自带 selfstacker 组件，落地会自动和 20 格内同类合并。模式 0/1 会
+     通过 SelfStacker.CanSelfStack 与 Stackable.CanStackWith 钩子拦截它们，
+     只在「两件都在地面且至少一件处于保护状态」时拦截，不影响背包/容器内合堆。
+     模式 2 不拦截，并由本模组在丢弃后 0.1 秒触发一次局部合堆。
 
 可堆叠判定条件：地面无主（INLIMBO 的背包/手持物天然排除）+ 同类 prefab
 + 同皮肤 + 同 lockerid + 都未满；带 health/mine/locomotor/trap 的特殊物不参与；
 陷阱上已挂的诱饵、耐久不满的工具、便便（原版按实体个数判密度）不参与。
 所有 hook 用 pcall 包裹，出错也不影响清理主功能。
-
-玩家主动丢弃物（dcl_stack_player_drop）：
-  关闭（默认）→ 玩家丢弃物打 dcl_no_stack，永不参与堆叠；
-  开启        → 记录丢弃时间，落地满 10 秒后才允许合并（到时不会立刻合并，
-                等下一次 30 秒扫描或附近掉落触发时才会合并）。
 
 玩家丢弃的识别（三重保险，全部幂等）：
   A) 类级钩子：hook Inventory.DropItem（所有玩家丢弃最终都会经过它）；
@@ -25,25 +28,35 @@
 都会反复对在线玩家补齐，避免玩家创建时序导致的漏挂。
 
 调试日志（配置项 dcl_debug_log 开启时生效，前缀 [吞噬清理·调试]）：
-  - 丢弃打标来源（类钩子/实例包裹/事件）与时间；
-  - 每次扫描发现的可拾取物数量；
-  - 保护期内被跳过的丢弃物（已过秒数/剩余秒数）；
-  - 每次合并的目标、数量、触发来源；合并被拒绝的原因。
+  - 丢弃打标来源（类钩子/实例包裹/事件）、模式与时间；
+  - 每次周期扫描触发（在线玩家数）与找到的可拾取物数量；
+  - 保护期内被跳过的丢弃物（剩余秒数）；
+  - 原版 SelfStacker / CanStackWith 被拦截的记录；
+  - 每次合并的目标、数量、触发来源；合并被拒绝的原因；任务/扫描异常。
 ]]
 
 local Stacker = {}
 local installed = false
-local STACK_PLAYER_DROP = false
+local STACK_PLAYER_DROP_MODE = 0 -- 0=永不合并, 1=10秒保护后合并, 2=立刻合并
 local STACK_PLAYER_DROP_SECONDS = 10
+local DROP_MODE_NAMES = {
+    [0] = "关闭（永不自动合堆）",
+    [1] = "开启（10秒保护后合堆）",
+    [2] = "开启（立刻合堆）",
+}
 local SCAN_DIST = 4.5 -- 合堆搜索半径（格）
 local SCAN_INTERVAL = 30 -- 玩家周围周期扫描间隔（秒）
 local DEBUG_LOG = false
 local CLASS_HOOKED = false
+local STACKABLE_HOOKED = false
+local SELFSTACKER_HOOKED = false
 
 -- 原版按「实体个数」而不是堆叠数量做密度判定，合并会破坏机制（牛会无限拉屎）
 local NO_STACK = {
     poop = true,
 }
+
+local DoStackAround -- 前向声明：MarkPlayerDrop（模式2）与 Install 都会用
 
 local function DPrint(fmt, ...)
     if DEBUG_LOG then
@@ -55,29 +68,83 @@ local function GUIDOf(inst)
     return (inst ~= nil and inst.GUID ~= nil) and tostring(inst.GUID) or "?"
 end
 
--- 记录一次玩家主动丢弃：开启开关记 10 秒保护，关闭开关打永久排除标记（幂等）
+-- 兼容旧配置布尔值：true → 1（10秒保护），false/nil → 0（永不合并），数字 0/1/2 原样
+local function NormalizeDropMode(v)
+    if v == true then
+        return 1
+    end
+    if v == false or v == nil then
+        return 0
+    end
+    if _G.type(v) == "string" then
+        v = _G.tonumber(v) or 0
+    end
+    if v ~= 0 and v ~= 1 and v ~= 2 then
+        return 0
+    end
+    return v
+end
+
+-- 该物品当前是否处于「禁止自动合堆」状态
+local function IsDropBlocked(inst, now)
+    if inst == nil then
+        return false
+    end
+    if STACK_PLAYER_DROP_MODE == 0 then
+        return inst.dcl_no_stack == true
+    elseif STACK_PLAYER_DROP_MODE == 1 then
+        local droppedAt = inst.dcl_stack_dropped_at
+        return droppedAt ~= nil and (now - droppedAt) < STACK_PLAYER_DROP_SECONDS
+    end
+    return false
+end
+
+-- 记录一次玩家主动丢弃（幂等）
 -- source 标注是哪一层钩子触发的（类钩子 / 实例包裹 / 事件）
 local function MarkPlayerDrop(item, source)
     if item == nil or not item:IsValid() then
         return
     end
     local now = _G.GetTime()
-    local prevAt = item.dcl_stack_dropped_at
-    -- 同一次丢弃会被多层钩子连续打标；0.5 秒内的重复打标不延后保护起点
-    if STACK_PLAYER_DROP then
-        if prevAt == nil or (now - prevAt) > 0.5 or item.dcl_no_stack then
+    local lastLog = item.dcl_drop_log_t
+    local shouldLog = lastLog == nil or (now - lastLog) > 0.05
+
+    if STACK_PLAYER_DROP_MODE == 0 then
+        item.dcl_no_stack = true
+        item.dcl_stack_dropped_at = nil
+        if shouldLog then
+            DPrint("玩家丢弃[%s]：%s (GUID %s) -> 永久不合并，t=%.2f",
+                tostring(source), tostring(item.prefab), GUIDOf(item), now)
+        end
+    elseif STACK_PLAYER_DROP_MODE == 1 then
+        local prevAt = item.dcl_stack_dropped_at
+        -- 同一次丢弃会被多层钩子连续打标；0.5 秒内的重复打标不延后保护起点
+        if item.dcl_no_stack or prevAt == nil or (now - prevAt) > 0.5 then
             item.dcl_stack_dropped_at = now
             item.dcl_no_stack = nil
         end
-    else
-        item.dcl_no_stack = true
-    end
-    -- 只在「第一次打标」或间隔超过 0.05 秒的新丢弃时输出日志，避免每次丢物刷 4 行
-    local lastLog = item.dcl_drop_log_t
-    if lastLog == nil or (now - lastLog) > 0.05 then
-        DPrint("玩家丢弃打标[%s]：%s (GUID %s) -> %s，起始保护 t=%.2f",
-            tostring(source), tostring(item.prefab), GUIDOf(item),
-            STACK_PLAYER_DROP and "10秒保护" or "永久不合并", now)
+        if shouldLog then
+            DPrint("玩家丢弃[%s]：%s (GUID %s) -> 10秒保护，起始保护 t=%.2f",
+                tostring(source), tostring(item.prefab), GUIDOf(item), now)
+        end
+    else -- mode 2：立刻合堆
+        item.dcl_no_stack = nil
+        item.dcl_stack_dropped_at = nil
+        local lastSched = item.dcl_imm_sched
+        if lastSched == nil or (now - lastSched) > 0.2 then
+            item.dcl_imm_sched = now
+            if DoStackAround ~= nil then
+                item:DoTaskInTime(0.1, function(inst)
+                    _G.pcall(function()
+                        DoStackAround(inst, "立刻合堆(丢弃)")
+                    end)
+                end)
+            end
+        end
+        if shouldLog then
+            DPrint("玩家丢弃[%s]：%s (GUID %s) -> 立刻合堆，t=%.2f",
+                tostring(source), tostring(item.prefab), GUIDOf(item), now)
+        end
     end
     item.dcl_drop_log_t = now
 end
@@ -178,6 +245,79 @@ local function InstallInventoryClassHook()
     DPrint("Inventory.DropItem 类级钩子已安装")
 end
 
+-- 原版自带自动合堆的拦截：
+--  1) SelfStacker.CanSelfStack：被保护的丢弃物不主动找同伴合堆；
+--  2) Stackable.CanStackWith：两件都在地面且有一件受保护时拒绝合并
+--     （同时挡住自唤醒方反向拉取受保护物品；背包/容器内 owner~=nil 不受影响）。
+local function InstallStackableHooks()
+    if not STACKABLE_HOOKED then
+        local ok, Stackable = _G.pcall(function()
+            return _G.require("components/stackable")
+        end)
+        if ok and Stackable ~= nil and Stackable.CanStackWith ~= nil then
+            STACKABLE_HOOKED = true
+            local old_CanStackWith = Stackable.CanStackWith
+            Stackable.CanStackWith = function(self, item)
+                if not old_CanStackWith(self, item) then
+                    return false
+                end
+                if STACK_PLAYER_DROP_MODE == 2 then
+                    return true
+                end
+                local a = self ~= nil and self.inst or nil
+                local b = item
+                if a == nil or b == nil then
+                    return true
+                end
+                local ai = a.components ~= nil and a.components.inventoryitem or nil
+                local bi = b.components ~= nil and b.components.inventoryitem or nil
+                if ai == nil or bi == nil then
+                    return true
+                end
+                local aGround = ai.owner == nil and not a:HasTag("INLIMBO")
+                local bGround = bi.owner == nil and not b:HasTag("INLIMBO")
+                if aGround and bGround then
+                    local now = _G.GetTime()
+                    if IsDropBlocked(a, now) or IsDropBlocked(b, now) then
+                        DPrint("CanStackWith 拦截：%s / %s（丢弃保护中，阻止原版合堆）",
+                            tostring(a.prefab), tostring(b.prefab))
+                        return false
+                    end
+                end
+                return true
+            end
+            DPrint("Stackable.CanStackWith 钩子已安装（拦截原版对受保护丢弃物的合并）")
+        else
+            DPrint("Stackable.CanStackWith 钩子安装失败：%s", tostring(Stackable))
+        end
+    end
+
+    if not SELFSTACKER_HOOKED then
+        local ok, SelfStacker = _G.pcall(function()
+            return _G.require("components/selfstacker")
+        end)
+        if ok and SelfStacker ~= nil and SelfStacker.CanSelfStack ~= nil then
+            SELFSTACKER_HOOKED = true
+            local old_CanSelfStack = SelfStacker.CanSelfStack
+            SelfStacker.CanSelfStack = function(self)
+                if not old_CanSelfStack(self) then
+                    return false
+                end
+                local inst = self ~= nil and self.inst or nil
+                if inst ~= nil and IsDropBlocked(inst, _G.GetTime()) then
+                    DPrint("SelfStacker 拦截：%s（丢弃保护中，不自动找同伴合堆）",
+                        tostring(inst.prefab))
+                    return false
+                end
+                return true
+            end
+            DPrint("SelfStacker.CanSelfStack 钩子已安装")
+        else
+            DPrint("SelfStacker.CanSelfStack 钩子安装失败：%s", tostring(SelfStacker))
+        end
+    end
+end
+
 -- 能否参与合堆；返回 (是否可合, 原因)
 -- 原因用于调试日志：drop_protect:<剩余秒> / drop_no_stack / full / held / ...
 local function CanStackReason(inst, now)
@@ -221,12 +361,15 @@ local function CanStackReason(inst, now)
     if fu ~= nil and fu:GetPercent() < 1 then
         return false, "durability_not_full"
     end
-    if inst.dcl_no_stack then
+    if STACK_PLAYER_DROP_MODE == 0 and inst.dcl_no_stack then
         return false, "drop_no_stack"
     end
-    local droppedAt = inst.dcl_stack_dropped_at
-    if droppedAt ~= nil and (now - droppedAt) < STACK_PLAYER_DROP_SECONDS then
-        return false, _G.string.format("drop_protect:%.1f", STACK_PLAYER_DROP_SECONDS - (now - droppedAt))
+    if STACK_PLAYER_DROP_MODE == 1 then
+        local droppedAt = inst.dcl_stack_dropped_at
+        if droppedAt ~= nil and (now - droppedAt) < STACK_PLAYER_DROP_SECONDS then
+            return false, _G.string.format("drop_protect:%.1f",
+                STACK_PLAYER_DROP_SECONDS - (now - droppedAt))
+        end
     end
     return true, "ok"
 end
@@ -302,7 +445,7 @@ local function StackAroundPoint(x, y, z, preferX, preferZ, trigger)
         end
     end
 
-    if DEBUG_LOG and #ents > 0 then
+    if DEBUG_LOG then
         local parts = {}
         for tag, n in pairs(skipped) do
             parts[#parts + 1] = tag .. "=" .. tostring(n)
@@ -344,7 +487,7 @@ local function StackAroundPoint(x, y, z, preferX, preferZ, trigger)
                         targetSt:Put(inst)
                         local targetAfter = target:IsValid() and targetSt:StackSize() or -1
                         if inst:IsValid() then
-                            DPrint("%s：合堆未完成 %s(源 %d -> 剩 %d)，目标 %d -> %d（目标已满或皮肤/耐久不一致）",
+                            DPrint("%s：合堆未完成 %s(源 %d -> 剩 %d)，目标 %d -> %d（被 CanStackWith 拒绝或已满）",
                                 tostring(trigger), tostring(prefab), srcBefore,
                                 srcSt:StackSize(), targetBefore, targetAfter)
                         else
@@ -359,7 +502,7 @@ local function StackAroundPoint(x, y, z, preferX, preferZ, trigger)
     end
 end
 
-local function DoStackAround(inst, trigger)
+DoStackAround = function(inst, trigger)
     local ok = _G.pcall(function()
         if inst == nil or not inst:IsValid() then
             return
@@ -381,11 +524,16 @@ function Stacker.ScanPlayers()
     end
     -- 每轮都补齐一次玩家丢弃接管（玩家可能在任意时刻加入，或被其它模组替换外层）
     Stacker.EnsureAllPlayers()
-    for _, player in ipairs(_G.AllPlayers or {}) do
+    local players = _G.AllPlayers or {}
+    DPrint("周期扫描开始：t=%.1f，在线玩家 %d 名", _G.GetTime(), #players)
+    for _, player in ipairs(players) do
         if player ~= nil and player:IsValid() then
             local x, y, z = player.Transform:GetWorldPosition()
             if x ~= nil and z ~= nil then
-                _G.pcall(StackAroundPoint, x, y, z, x, z, "周期扫描(30s)")
+                local ok, err = _G.pcall(StackAroundPoint, x, y, z, x, z, "周期扫描(30s)")
+                if not ok then
+                    DPrint("周期扫描出错：%s", tostring(err))
+                end
             end
         end
     end
@@ -399,24 +547,25 @@ function Stacker.HookPlayer(player, stackPlayerDrop)
     if _G.TheWorld == nil or not _G.TheWorld.ismastersim then
         return
     end
-    if stackPlayerDrop ~= nil and (stackPlayerDrop == true) ~= STACK_PLAYER_DROP then
-        STACK_PLAYER_DROP = stackPlayerDrop == true
+    if stackPlayerDrop ~= nil then
+        STACK_PLAYER_DROP_MODE = NormalizeDropMode(stackPlayerDrop)
     end
     EnsurePlayerHooks(player)
 end
 
 -- 安装堆叠（幂等）。只在 ismastersim 环境调用。
--- opts = { stackPlayerDrop = boolean, debug = boolean }
+-- opts = { stackPlayerDrop = 0/1/2 或 boolean, debug = boolean }
 function Stacker.Install(opts)
     if installed then
         return
     end
     installed = true
-    STACK_PLAYER_DROP = opts ~= nil and opts.stackPlayerDrop == true or false
+    STACK_PLAYER_DROP_MODE = NormalizeDropMode(opts ~= nil and opts.stackPlayerDrop or 0)
     DEBUG_LOG = opts ~= nil and opts.debug == true or false
 
-    -- 1) 玩家丢弃识别：类级钩子 + 立即接管在线玩家 + 延迟补挂
+    -- 1) 玩家丢弃识别与拦截：类级钩子 + 原版自动合堆钩子 + 立即接管在线玩家 + 延迟补挂
     local okClass, errClass = _G.pcall(InstallInventoryClassHook)
+    local okStack, errStack = _G.pcall(InstallStackableHooks)
     local okPlayers, errPlayers = _G.pcall(Stacker.EnsureAllPlayers)
     if _G.TheWorld ~= nil then
         _G.TheWorld:DoTaskInTime(1, function()
@@ -426,10 +575,13 @@ function Stacker.Install(opts)
             _G.pcall(Stacker.EnsureAllPlayers)
         end)
     end
-    DPrint("玩家丢弃识别安装：类级钩子=%s 在线接管=%s",
-        tostring(okClass), tostring(okPlayers))
+    DPrint("玩家丢弃识别安装：类钩子=%s 原版合堆拦截钩子=%s 在线接管=%s",
+        tostring(okClass), tostring(okStack), tostring(okPlayers))
     if not okClass then
         DPrint("类级钩子错误：%s", tostring(errClass))
+    end
+    if not okStack then
+        DPrint("原版合堆拦截钩子错误：%s", tostring(errStack))
     end
     if not okPlayers then
         DPrint("在线接管错误：%s", tostring(errPlayers))
@@ -468,21 +620,27 @@ function Stacker.Install(opts)
     -- 3) 周期扫描：只扫玩家周围（替代全图 Ents 遍历），兜底合堆
     local okScan, errScan = _G.pcall(function()
         Stacker.scanTask = _G.TheWorld:DoPeriodicTask(SCAN_INTERVAL, function()
-            _G.pcall(Stacker.ScanPlayers)
+            local ok, err = _G.pcall(Stacker.ScanPlayers)
+            if not ok then
+                DPrint("周期扫描任务出错：%s", tostring(err))
+            end
         end)
     end)
-    if not okScan then
+    if okScan then
+        DPrint("周期扫描任务已注册：每 %d 秒一次", SCAN_INTERVAL)
+    else
         DPrint("周期扫描任务安装错误：%s", tostring(errScan))
     end
 
-    DPrint("自动堆叠已安装：玩家丢弃物参与堆叠=%s，扫描半径=%.1f 格，周期=%d 秒",
-        STACK_PLAYER_DROP and "开（丢弃后10秒保护）" or "关（丢弃物永不合并）",
+    DPrint("自动堆叠已安装：玩家丢弃物=%s，扫描半径=%.1f 格，周期=%d 秒",
+        DROP_MODE_NAMES[STACK_PLAYER_DROP_MODE] or tostring(STACK_PLAYER_DROP_MODE),
         SCAN_DIST, SCAN_INTERVAL)
 end
 
 -- 卸载（世界重载时由 modmain 调用，只撤销自己的 task 与监听）
 -- 类级钩子与实例包裹保留（幂等、无害；重装时仍能接管丢弃）
 function Stacker.Shutdown()
+    DPrint("Stacker.Shutdown：取消旧任务（scanTask=%s）", tostring(Stacker.scanTask ~= nil))
     if Stacker.scanTask ~= nil then
         _G.pcall(function() Stacker.scanTask:Cancel() end)
         Stacker.scanTask = nil
