@@ -8,7 +8,7 @@
 
 name = "吞噬清理"
 author = "江湖书生敏而好学"
-version = "1.0.4"
+version = "1.0.5"
 description = ([[
 [版本: %s]
 定期清理远离玩家的地面散落物，可选自动堆叠，缓解卡顿。
@@ -107,8 +107,8 @@ configuration_options = {
     {
         name = "dcl_stack_player_drop",
         label = "堆叠玩家丢弃物",
-        hover = "开启后玩家丢弃物10秒后参与堆叠；关闭则永不合并。默认关闭。",
-        options = switch(false, "开启，10秒后参与堆叠", "关闭，丢弃物不堆叠（默认）"), default = false,
+        hover = "开：丢弃物仅保护10秒，之后可合堆；关：永不自动合堆。默认关。",
+        options = switch(false, "开启，10秒保护后可合堆", "关闭，永不自动合堆（默认）"), default = false,
     },
 
     -- ===== 活动专区 · 万圣夜 =====
