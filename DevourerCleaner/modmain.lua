@@ -22,7 +22,7 @@ local COUNT_DAYS    = cfg("dcl_count_days", 3)   -- 计时清除：0=关闭
 local SAFE_DIST     = cfg("dcl_safe_distance", 25)
 local STACK_ENABLED = cfg("dcl_stack", false)
 local STACK_PLAYER_DROP = cfg("dcl_stack_player_drop", 0) -- 0=永不合并 / 1=10秒保护后 / 2=立刻合并
-local STACK_RADIUS = cfg("dcl_stack_radius", 10) -- 自动堆叠搜索半径（格，以玩家为中心）
+local STACK_RADIUS = cfg("dcl_stack_radius", 20) -- 自动堆叠搜索半径（距离单位，4单位=1地皮；默认20=5地皮）
 local DANGER_MODE   = cfg("dcl_danger", false)
 local DEBUG_LOG     = cfg("dcl_debug_log", false) -- 调试日志：默认关闭
 
@@ -275,6 +275,6 @@ AddSimPostInit(function()
     -- 堆叠子系统（独立开关，装不装都不影响清理）
     if STACK_ENABLED then
         GLOBAL.pcall(function() Stacker.Install({ stackPlayerDrop = STACK_PLAYER_DROP, stackRadius = STACK_RADIUS, debug = DEBUG_LOG }) end)
-        DLog("自动堆叠已安装（玩家丢弃物=%s，堆叠范围=%s 格）", DropModeName(STACK_PLAYER_DROP), tostring(STACK_RADIUS))
+        DLog("自动堆叠已安装（玩家丢弃物=%s，堆叠范围=%s 单位≈%.1f 地皮）", DropModeName(STACK_PLAYER_DROP), tostring(STACK_RADIUS), (GLOBAL.tonumber(STACK_RADIUS) or 0) / 4)
     end
 end)

@@ -43,7 +43,7 @@ local DROP_MODE_NAMES = {
     [1] = "开启（10秒保护后合堆）",
     [2] = "开启（立刻合堆）",
 }
-local SCAN_DIST = 10 -- 合堆搜索半径（格，可由配置 dcl_stack_radius 覆盖）
+local SCAN_DIST = 20 -- 合堆搜索半径（世界距离单位，1 地皮=4 单位；可由 dcl_stack_radius 覆盖）
 local SCAN_INTERVAL = 10 -- 玩家周围周期扫描间隔（秒）
 local DIAG_LEFT = 3 -- 无条件诊断日志剩余轮数（进世界后前几次有效扫描）
 local DEBUG_LOG = false
@@ -435,7 +435,7 @@ end
 
 -- 在 (x, z) 周围扫描并合堆；目标堆优先选离 (preferX, preferZ)（玩家）最近的一件
 -- 注意：FindEntities 的 musttags 传 nil，仅用 Lua 侧组件判定（components.inventoryitem +
--- components.stackable），避免依赖引擎下划线标签；半径默认 10 格（可配置），范围内实体数量仍很小。
+-- components.stackable），避免依赖引擎下划线标签；半径默认 20 单位（5 地皮，可配置，同原版 selfstacker）。
 local function StackAroundPoint(x, y, z, preferX, preferZ, trigger, diag)
     local now = _G.GetTime()
     local ents = _G.TheSim:FindEntities(x, y, z, SCAN_DIST,

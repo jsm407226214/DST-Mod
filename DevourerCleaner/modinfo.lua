@@ -8,7 +8,7 @@
 
 name = "吞噬清理"
 author = "江湖书生敏而好学"
-version = "1.0.8"
+version = "1.0.9"
 description = ([[
 [版本: %s]
 定期清理远离玩家的地面散落物，可选自动堆叠，缓解卡顿。
@@ -106,16 +106,17 @@ configuration_options = {
     },
     {
         name = "dcl_stack_radius",
-        label = "堆叠范围",
-        hover = "自动堆叠以玩家为中心的搜索半径。默认10格。",
+        label = "堆叠范围（地皮）",
+        hover = "以玩家为中心自动合堆的半径；1 地皮=4 距离单位。默认 5 地皮。",
         options = {
-            { description = "4.5 格（仅贴身）", data = 4.5, hover = "只合并贴身极近的物品" },
-            { description = "8 格", data = 8, hover = "玩家 8 格内同类物品合并" },
-            { description = "10 格（默认）", data = 10, hover = "玩家 10 格内同类物品合并（默认）" },
-            { description = "15 格", data = 15, hover = "玩家 15 格内同类物品合并" },
-            { description = "20 格（同原版）", data = 20, hover = "与官方自动合并范围一致" },
+            { description = "2 地皮（近）", data = 8, hover = "约 2 格地皮范围" },
+            { description = "3 地皮", data = 12, hover = "约 3 格地皮范围" },
+            { description = "4 地皮", data = 16, hover = "约 4 格地皮范围" },
+            { description = "5 地皮（默认）", data = 20, hover = "约 5 格地皮，同原版自动合并范围" },
+            { description = "7.5 地皮", data = 30, hover = "约 7.5 格地皮范围" },
+            { description = "10 地皮", data = 40, hover = "约 10 格地皮范围" },
         },
-        default = 10,
+        default = 20,
     },
     {
         name = "dcl_stack_player_drop",
