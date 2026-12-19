@@ -21,6 +21,7 @@ local TIMED_DAYS    = cfg("dcl_timed_days", 0)   -- 定时清除：0=关闭
 local COUNT_DAYS    = cfg("dcl_count_days", 3)   -- 计时清除：0=关闭
 local SAFE_DIST     = cfg("dcl_safe_distance", 25)
 local STACK_ENABLED = cfg("dcl_stack", false)
+local STACK_PLAYER_DROP = cfg("dcl_stack_player_drop", false)
 local DANGER_MODE   = cfg("dcl_danger", false)
 local DEBUG_LOG     = cfg("dcl_debug_log", false) -- 调试日志：默认关闭
 
@@ -56,6 +57,9 @@ local SAFE_DIST_SQ = SAFE_DIST * SAFE_DIST
 
 local dcl_count_task = nil -- 计时清除专属任务字段
 local dcl_timed_task = nil -- 定时清除专属任务字段
+local dcl_count_notice_task = nil -- 计时清除·提前公告专属字段
+local dcl_timed_notice_task = nil -- 定时清除·提前公告专属字段
+local NOTICE_ADVANCE = 120 -- 清理前提前公告秒数（固定）
 
 -- 是否为主分片（防地面/洞穴双播报）
 local function IsMasterShard()
@@ -79,6 +83,27 @@ local function AnnounceResult(label, nextDays, stats, total)
             label, nextDays))
     end
 end
+
+-- 清理前提前公告（简洁一行；仅主分片播报）
+local function AnnounceBefore(mode)
+    if not IsMasterShard() then
+        return
+    end
+    if mode == "timed" then
+        GLOBAL.TheNet:Announce(GLOBAL.string.format(
+            "[定时清除] %d 秒后清理安全距离外的散落物，请及时收回。", NOTICE_ADVANCE))
+    else
+        GLOBAL.TheNet:Announce(GLOBAL.string.format(
+            "[计时清除] %d 秒后检查并清理落地满期的散落物，请及时收回。", NOTICE_ADVANCE))
+    end
+end
+
+-- 新玩家加入时补挂「玩家主动丢弃」监听（仅自动堆叠开启时需要）
+AddPlayerPostInit(function(player)
+    if STACK_ENABLED then
+        GLOBAL.pcall(Stacker.HookPlayer, player, STACK_PLAYER_DROP)
+    end
+end)
 
 -- 读取当前开启的年度活动（每轮实时读，活动切换后无需重载 Mod）
 -- IsSpecialEventActive / SPECIAL_EVENTS / IsAny_YearOfThe_EventActive 均为官方 constants.lua 全局
@@ -174,6 +199,14 @@ AddSimPostInit(function()
         GLOBAL.pcall(function() dcl_timed_task:Cancel() end)
         dcl_timed_task = nil
     end
+    if dcl_count_notice_task ~= nil then
+        GLOBAL.pcall(function() dcl_count_notice_task:Cancel() end)
+        dcl_count_notice_task = nil
+    end
+    if dcl_timed_notice_task ~= nil then
+        GLOBAL.pcall(function() dcl_timed_notice_task:Cancel() end)
+        dcl_timed_notice_task = nil
+    end
     GLOBAL.pcall(function() Stacker.Shutdown() end)
 
     if DEBUG_LOG then
@@ -200,6 +233,11 @@ AddSimPostInit(function()
         dcl_timed_task = GLOBAL.TheWorld:DoPeriodicTask(timedSeconds, function()
             RunCleanup("timed", "定时清除", TIMED_DAYS, 0)
         end, timedSeconds)
+        if timedSeconds > NOTICE_ADVANCE then
+            dcl_timed_notice_task = GLOBAL.TheWorld:DoPeriodicTask(timedSeconds, function()
+                GLOBAL.pcall(AnnounceBefore, "timed")
+            end, timedSeconds - NOTICE_ADVANCE)
+        end
         DLog("已注册定时清除任务：每 %d 游戏日（%d 秒）执行一次", TIMED_DAYS, timedSeconds)
     else
         DLog("定时清除未注册：配置为关闭")
@@ -212,6 +250,11 @@ AddSimPostInit(function()
         dcl_count_task = GLOBAL.TheWorld:DoPeriodicTask(tick, function()
             RunCleanup("count", "计时清除", COUNT_DAYS, countSeconds)
         end, countSeconds)
+        if countSeconds > NOTICE_ADVANCE and tick > NOTICE_ADVANCE then
+            dcl_count_notice_task = GLOBAL.TheWorld:DoPeriodicTask(tick, function()
+                GLOBAL.pcall(AnnounceBefore, "count")
+            end, countSeconds - NOTICE_ADVANCE)
+        end
         DLog("已注册计时清除任务：每 1 游戏日（%d 秒）巡检一次，落地满 %d 天清除，首次延迟 %d 游戏日",
             TUNING.TOTAL_DAY_TIME, COUNT_DAYS, COUNT_DAYS)
     else
@@ -220,7 +263,7 @@ AddSimPostInit(function()
 
     -- 堆叠子系统（独立开关，装不装都不影响清理）
     if STACK_ENABLED then
-        GLOBAL.pcall(function() Stacker.Install() end)
-        DLog("自动堆叠已安装")
+        GLOBAL.pcall(function() Stacker.Install({ stackPlayerDrop = STACK_PLAYER_DROP }) end)
+        DLog("自动堆叠已安装（玩家丢弃物参与堆叠=%s）", STACK_PLAYER_DROP and "开" or "关")
     end
 end)
