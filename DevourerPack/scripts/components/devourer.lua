@@ -1058,9 +1058,10 @@ local function CheckSpecialSlots(inst, ticks)
         local repair_item = inst.components.container:GetItemInSlot(repair_slot)
         if repair_item and repair_item:IsValid() then
             local repair_rate = stats.repair_slot * 0.01  -- 每级+1%修理效果
-            -- 超修上限按「原上限」线性增长，绝不按已放大的当前上限乘(会复利爆炸)。
-            -- 判断一律用绝对耐久值算：每次修复量 = 原上限 × repair_rate；
-            -- 当前值+修复量 超过当前上限时，多出来的才加到上限上(每次最多 base × repair_rate)。
+            -- 超修规则分两段：
+            --   ① 恢复耐久：按「当前(已放大)上限」算，每分钟 + cur_max × repair_rate，补满即止；
+            --   ② 突破上限：只有已经满耐久、继续放才抬上限，增量固定按「原上限」× repair_rate 线性加，绝不复利。
+            -- 判断一律用绝对耐久值算，不拿 GetPercent 做 pct+rate 判溢出。
             local function OverRepair(comp_name, max_field)
                 local comp = repair_item.components[comp_name]
                 if not comp then return end
@@ -1078,15 +1079,14 @@ local function CheckSpecialSlots(inst, ticks)
                     repair_item._dp_base_max[comp_name] = base
                 end
 
-                local gain = base * repair_rate                -- 固定按原上限算的每次修复量
                 local cur = comp:GetPercent() * cur_max        -- 当前耐久(绝对值)
-                local target = cur + gain
-                if target <= cur_max then
-                    -- 还没到当前上限：只修当前值
+                if cur < cur_max - 1e-6 then
+                    -- 没满：只恢复，按当前(新)上限算恢复量；本轮最多补满，不顺手抬上限
+                    local target = math.min(cur + cur_max * repair_rate, cur_max)
                     comp:SetPercent(target / cur_max)
                 else
-                    -- 溢出：填满当前上限，溢出量加到上限上(线性，单次最多 base × repair_rate)
-                    comp[max_field] = cur_max + (target - cur_max)
+                    -- 已满：只有这时才突破上限，增量固定按原上限 × repair_rate(线性，不复利)
+                    comp[max_field] = cur_max + base * repair_rate
                     comp:SetPercent(1)
                     -- 打标记：官方 armor/finiteuses/fueled 的 OnSave 只存当前值、不存上限，
                     -- 且满耐久(current==max)时连当前值都不存；跨世界/重启后上限打回 prefab 默认值、
