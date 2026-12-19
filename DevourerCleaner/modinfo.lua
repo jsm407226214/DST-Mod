@@ -8,7 +8,7 @@
 
 name = "吞噬清理"
 author = "江湖书生敏而好学"
-version = "1.0.9"
+version = "1.0.4"
 description = ([[
 [版本: %s]
 定期清理远离玩家的地面散落物，可选自动堆叠，缓解卡顿。
@@ -107,16 +107,15 @@ configuration_options = {
     {
         name = "dcl_stack_radius",
         label = "堆叠范围（地皮）",
-        hover = "以玩家为中心自动合堆的半径；1 地皮=4 距离单位。默认 5 地皮。",
+        hover = "自动合堆以玩家为中心的搜索半径，按地皮计。默认 4 地皮。",
         options = {
-            { description = "2 地皮（近）", data = 8, hover = "约 2 格地皮范围" },
-            { description = "3 地皮", data = 12, hover = "约 3 格地皮范围" },
-            { description = "4 地皮", data = 16, hover = "约 4 格地皮范围" },
-            { description = "5 地皮（默认）", data = 20, hover = "约 5 格地皮，同原版自动合并范围" },
-            { description = "7.5 地皮", data = 30, hover = "约 7.5 格地皮范围" },
-            { description = "10 地皮", data = 40, hover = "约 10 格地皮范围" },
+            { description = "2 地皮", data = 8, hover = "玩家 2 格地皮内自动合堆" },
+            { description = "4 地皮（默认）", data = 16, hover = "玩家 4 格地皮内自动合堆（默认）" },
+            { description = "6 地皮", data = 24, hover = "玩家 6 格地皮内自动合堆" },
+            { description = "8 地皮", data = 32, hover = "玩家 8 格地皮内自动合堆" },
+            { description = "10 地皮", data = 40, hover = "玩家 10 格地皮内自动合堆" },
         },
-        default = 20,
+        default = 16,
     },
     {
         name = "dcl_stack_player_drop",
@@ -124,7 +123,7 @@ configuration_options = {
         hover = "开：保护10秒后合堆或立刻合堆；关：永不自动合堆。默认关。",
         options = {
             { description = "关闭（永不自动合堆）", data = 0, hover = "玩家丢弃物永不自动合堆（默认）" },
-            { description = "开启（10秒保护后合堆）", data = 1, hover = "丢出后保护10秒，到期立刻尝试合堆" },
+            { description = "开启（10秒保护后合堆）", data = 1, hover = "丢出后保护10秒，到期后允许合堆" },
             { description = "开启（立刻合堆）", data = 2, hover = "丢出后立即就近合堆，无保护期" },
         },
         default = 0,
