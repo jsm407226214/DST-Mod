@@ -43,7 +43,7 @@ local DROP_MODE_NAMES = {
     [1] = "开启（10秒保护后合堆）",
     [2] = "开启（立刻合堆）",
 }
-local SCAN_DIST = 4.5 -- 合堆搜索半径（格）
+local SCAN_DIST = 10 -- 合堆搜索半径（格，可由配置 dcl_stack_radius 覆盖）
 local SCAN_INTERVAL = 10 -- 玩家周围周期扫描间隔（秒）
 local DIAG_LEFT = 3 -- 无条件诊断日志剩余轮数（进世界后前几次有效扫描）
 local DEBUG_LOG = false
@@ -435,7 +435,7 @@ end
 
 -- 在 (x, z) 周围扫描并合堆；目标堆优先选离 (preferX, preferZ)（玩家）最近的一件
 -- 注意：FindEntities 的 musttags 传 nil，仅用 Lua 侧组件判定（components.inventoryitem +
--- components.stackable），避免依赖引擎下划线标签；附近 4.5 格实体数量很小，开销可忽略。
+-- components.stackable），避免依赖引擎下划线标签；半径默认 10 格（可配置），范围内实体数量仍很小。
 local function StackAroundPoint(x, y, z, preferX, preferZ, trigger, diag)
     local now = _G.GetTime()
     local ents = _G.TheSim:FindEntities(x, y, z, SCAN_DIST,
@@ -597,7 +597,7 @@ function Stacker.HookPlayer(player, stackPlayerDrop)
 end
 
 -- 安装堆叠（幂等）。只在 ismastersim 环境调用。
--- opts = { stackPlayerDrop = 0/1/2 或 boolean, debug = boolean }
+-- opts = { stackPlayerDrop = 0/1/2 或 boolean, stackRadius = 数字（格）, debug = boolean }
 function Stacker.Install(opts)
     if installed then
         return
@@ -605,6 +605,10 @@ function Stacker.Install(opts)
     installed = true
     DIAG_LEFT = 3
     STACK_PLAYER_DROP_MODE = NormalizeDropMode(opts ~= nil and opts.stackPlayerDrop or 0)
+    local radius = opts ~= nil and _G.tonumber(opts.stackRadius) or nil
+    if radius ~= nil and radius > 0 then
+        SCAN_DIST = _G.math.max(1, _G.math.min(radius, 40))
+    end
     DEBUG_LOG = opts ~= nil and opts.debug == true or false
 
     -- 1) 玩家丢弃识别与拦截：类级钩子 + 原版自动合堆钩子 + 立即接管在线玩家 + 延迟补挂
