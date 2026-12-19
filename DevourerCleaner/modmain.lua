@@ -263,7 +263,7 @@ AddSimPostInit(function()
 
     -- 堆叠子系统（独立开关，装不装都不影响清理）
     if STACK_ENABLED then
-        GLOBAL.pcall(function() Stacker.Install({ stackPlayerDrop = STACK_PLAYER_DROP }) end)
+        GLOBAL.pcall(function() Stacker.Install({ stackPlayerDrop = STACK_PLAYER_DROP, debug = DEBUG_LOG }) end)
         DLog("自动堆叠已安装（玩家丢弃物参与堆叠=%s）", STACK_PLAYER_DROP and "开" or "关")
     end
 end)
