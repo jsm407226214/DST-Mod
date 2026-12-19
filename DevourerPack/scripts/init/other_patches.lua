@@ -73,15 +73,16 @@ AddComponentPostInit("perishable", function(self)
 end)
 
 -- 修复格超修上限持久化
--- 背景：修复格(devourer.lua 的 OverRepair)把物品耐久上限(maxcondition/total/maxfuel)按倍率放大。
+-- 背景：修复格(devourer.lua 的 OverRepair)把物品耐久上限(maxcondition/total/maxfuel)按"原上限×repair_rate"线性放大。
 -- 但官方这三个组件的 OnSave 只存"当前值"，不存"上限"，且满耐久(current==max)时连当前值都不存；
 -- 于是跨世界(上下洞穴)/重启读档后，上限被打回 prefab 默认值，当前值被夹回 100%，玩家的超修成果丢失。
 -- 做法：参照"为爽而虐-暗影世界"的 SetComponentSave/SetComponentLoad，给这三个组件挂 OnSave/OnLoad，
--- 把 OverRepair 记在物品上的 _dp_overrepair_max 上限写进组件存档，读档时先恢复上限再灌当前值。
--- 只处理被修复格打过标记的物品，未标记物品行为与官方完全一致。
+-- 把 OverRepair 记在物品上的 _dp_overrepair_max 上限 + _dp_base_max 原上限 写进组件存档，
+-- 读档时先恢复上限(和原上限基准)再灌当前值。只处理被修复格打过标记的物品，未标记物品行为与官方完全一致。
+-- 注意：dp_overrepair_base(原上限)必须存；没有它的话读档后只能拿放大后的上限当基准 → 线性增长会变反复利。
 local function hook_overrepair_persist(component_name, max_field)
     AddComponentPostInit(component_name, function(self)
-        -- 存档：上限 + 当前百分比一起写进组件 data。
+        -- 存档：上限 + 原上限 + 当前百分比一起写进组件 data。
         -- 必须一并存百分比：满耐久(current==max)时官方 OnSave 不存当前值，读档后当前值会
         -- 停在 prefab 默认值(max 较小)，只恢复上限会显示成缺耐久，故用百分比精确还原。
         local original_OnSave = self.OnSave
@@ -91,6 +92,8 @@ local function hook_overrepair_persist(component_name, max_field)
             local marks = item and item._dp_overrepair_max
             if marks and marks[component_name] then
                 data.dp_overrepair_max = marks[component_name]
+                local bases = item._dp_base_max
+                data.dp_overrepair_base = bases and bases[component_name] or nil
                 data.dp_overrepair_cur = self:GetPercent()
             end
             return data
@@ -101,8 +104,16 @@ local function hook_overrepair_persist(component_name, max_field)
         local original_OnLoad = self.OnLoad
         self.OnLoad = function(self, data, ...)
             if data and data.dp_overrepair_max and data.dp_overrepair_max > 0 then
-                self[max_field] = data.dp_overrepair_max
                 local item = self.inst
+                -- 此时 self[max_field] 还是 prefab 默认值(=原上限)：旧存档没有 dp_overrepair_base 时
+                -- 拿它兜底，绝不能把放大后的上限当原上限(否则线性增长变成复利)。
+                local base = data.dp_overrepair_base
+                if not base or base <= 0 then
+                    base = self[max_field]
+                end
+                self[max_field] = data.dp_overrepair_max
+                item._dp_base_max = item._dp_base_max or {}
+                item._dp_base_max[component_name] = base
                 item._dp_overrepair_max = item._dp_overrepair_max or {}
                 item._dp_overrepair_max[component_name] = data.dp_overrepair_max
             end

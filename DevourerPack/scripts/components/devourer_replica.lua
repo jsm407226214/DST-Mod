@@ -219,6 +219,18 @@ function Devourer:_SyncControls(sync_data, ver)
     local string_data = sync_codec.EncodeControls(ver, sync_data) -- 紧凑编码，头部带这条通道的版本号
     -- -- 直接修改仅本人客户端有用，但是其他玩家看不到，所以需要NetVar同步,直接改是1对1，NetVar是1对多(自己+其他玩家的客户端)
 	local devourer = self.inst.replica.devourer
+    -- 主机不会收到自己的 dirty 事件(见构造函数里只在非主机注册的 OnUpgradeControls 监听)，
+    -- 必须像 _SyncUpgradeEffects / _SyncUpgradeShows 那样，把本次开关值直接写进主机自己的 replica；
+    -- 否则主机重开面板读到的永远是构造时的默认值(例如电击默认 2=开启)，要再点一下才真的切过去。
+    if sync_data ~= nil and type(sync_data) == "table" then
+        local copied = {}
+        for key, value in pairs(sync_data) do
+            copied[key] = tonumber(value) or 0
+        end
+        devourer.control_switch = copied
+        TUNING.DEVOURER_DEBUG = (tonumber(copied.DebugLog) == 2)
+        self.inst:PushEvent("devourer_data_updated")
+    end
     if ver ~= nil then
         devourer.synced_vers.controls = ver
     end

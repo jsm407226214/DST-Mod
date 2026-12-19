@@ -7,6 +7,7 @@ local queen_torch_aura = require("components/devourer/queen_torch_aura")
 local pig_config = require("configs/pig_config")
 local DevourerSwap = require("utils/devourer_swap")
 local TurretData = require("components/devourer_turret_data")
+local ModCompatUtil = require("utils/mod_compat") -- 永不妥协(UM)是否加载：羽毛扇的炮塔用途(防烟)只在 UM 里有意义
 require("stategraphs/commonstates") -- 提供 CommonHandlers 全局：官方触电僵直入口(可传 noburn)
 local RESISTANCES =
 {
@@ -17,9 +18,13 @@ local RESISTANCES =
     "caveindebris",
     "trapdamage",
 }
-local treadwater_hungerrate = 12
-local voidwalk_hungerrate = 12
-
+local treadwater_hungerrate = 7   -- 踏水：仅水面/海冰上生效
+local voidwalk_hungerrate = 12    -- 洞穴虚空行走：维持原倍率
+local glide_hungerrate = 7        -- 滑行：仅真正滑行时生效
+local TREAD_WATER_TICK = 0.25
+local GLIDE_TICK = 0.25
+local TREAD_WATER_WAKE_INTERVAL = 0.35
+local WINTERFEAST_SCARE_COOLDOWN = 0 -- 官方恐慌无冷却；需要减频率时改这里(秒)
 -- 会喂炮塔的物品(材料/能力建筑/扩距建筑)及其炮塔效果，见 add_configs.turret_feed_items
 local TURRET_FEED_ITEMS = add_configs.turret_feed_items or {}
 
@@ -1053,22 +1058,41 @@ local function CheckSpecialSlots(inst, ticks)
         local repair_item = inst.components.container:GetItemInSlot(repair_slot)
         if repair_item and repair_item:IsValid() then
             local repair_rate = stats.repair_slot * 0.01  -- 每级+1%修理效果
+            -- 超修上限按「原上限」线性增长，绝不按已放大的当前上限乘(会复利爆炸)。
+            -- 判断一律用绝对耐久值算：每次修复量 = 原上限 × repair_rate；
+            -- 当前值+修复量 超过当前上限时，多出来的才加到上限上(每次最多 base × repair_rate)。
             local function OverRepair(comp_name, max_field)
                 local comp = repair_item.components[comp_name]
                 if not comp then return end
-                local pct = comp:GetPercent()
-                local new_pct = pct + repair_rate
-                if new_pct > 1 and comp[max_field] then
-                    -- 溢出部分转为增加上限: 120% → max × 1.2
-                    comp[max_field] = comp[max_field] * new_pct
+                if comp_name == "armor" and comp.indestructible then return end -- 无敌护甲不吃超修
+                local cur_max = comp[max_field]
+                if not cur_max or cur_max <= 0 then return end
+
+                -- 原上限：首次超修前当前上限就是原上限；已放大的物品必须取 _dp_base_max
+                -- (由读档 hook 恢复)，否则拿放大后的上限当基准 = 又变回复利。
+                local bases = repair_item._dp_base_max
+                local base = bases and bases[comp_name]
+                if not base or base <= 0 then
+                    base = cur_max
+                    repair_item._dp_base_max = bases or {}
+                    repair_item._dp_base_max[comp_name] = base
+                end
+
+                local gain = base * repair_rate                -- 固定按原上限算的每次修复量
+                local cur = comp:GetPercent() * cur_max        -- 当前耐久(绝对值)
+                local target = cur + gain
+                if target <= cur_max then
+                    -- 还没到当前上限：只修当前值
+                    comp:SetPercent(target / cur_max)
+                else
+                    -- 溢出：填满当前上限，溢出量加到上限上(线性，单次最多 base × repair_rate)
+                    comp[max_field] = cur_max + (target - cur_max)
                     comp:SetPercent(1)
                     -- 打标记：官方 armor/finiteuses/fueled 的 OnSave 只存当前值、不存上限，
                     -- 且满耐久(current==max)时连当前值都不存；跨世界/重启后上限打回 prefab 默认值、
                     -- 当前值被夹成 100%。标记由 init/other_patches.lua 的组件 hook 读走写进存档。
                     repair_item._dp_overrepair_max = repair_item._dp_overrepair_max or {}
                     repair_item._dp_overrepair_max[comp_name] = comp[max_field]
-                else
-                    comp:SetPercent(math.min(new_pct, 1))
                 end
             end
 
@@ -2466,9 +2490,70 @@ function Devourer:On_Attacked(player, data)
             if stats.rocky_block_sound then
                 player.SoundEmitter:PlaySound("dontstarve/wilson/hit_rockyboss")
             end
+            if stats.wintersfeast_scare then
+                self:DoWinterFeastScare(player)
+            end
         end
     end
     -- add_utils.debug_print("[Devourer OnHit] 触发被击中事件结束")
+end
+
+-- 叮当盔甲：格挡(护甲/盾挡住伤害)时触发
+function Devourer:On_Blocked(player, data)
+    if self and player and player.components.health and not player.components.health:IsDead() then
+        local stats = self.stats
+        if stats and stats.wintersfeast_scare then
+            self:DoWinterFeastScare(player)
+        end
+    end
+end
+
+-- 叮当盔甲：受击/格挡时恐慌周围普通生物(官方 armor_wintersfeastbug 同款逻辑：
+-- 半径 5.5+角色碰撞半径、恐慌 8 秒、只对可恐慌的普通生物生效、排除 epic/wintersfeastbug)。
+-- 官方没有冷却，这里留了 WINTERFEAST_SCARE_COOLDOWN 常量可按需加。
+function Devourer:DoWinterFeastScare(owner)
+    if owner == nil or not owner:IsValid() or owner.Transform == nil then return end
+    local now = GetTime()
+    if WINTERFEAST_SCARE_COOLDOWN > 0 and now - (self._last_scare_time or -9999) < WINTERFEAST_SCARE_COOLDOWN then
+        return
+    end
+    self._last_scare_time = now
+
+    local x, y, z = owner.Transform:GetWorldPosition()
+    if PrefabExists ~= nil and PrefabExists("armor_wintersfeastbug_hit") then
+        local fx = SpawnPrefab("armor_wintersfeastbug_hit")
+        if fx ~= nil then
+            fx.Transform:SetPosition(x, y, z)
+        end
+    end
+    if owner.SoundEmitter ~= nil then
+        owner.SoundEmitter:PlaySound("dontstarve/wilson/hit_bell")
+    end
+
+    local panickedanyone = false
+    local rad = (TUNING.ARMORWINTERSFEASTBUG_SCARERADIUS or 5.5)
+        + (owner.GetPhysicsRadius ~= nil and owner:GetPhysicsRadius(0) or 0)
+    for _, v in ipairs(TheSim:FindEntities(x, y, z, rad, { "_combat", "_health" }, { "INLIMBO", "epic", "wintersfeastbug" })) do
+        if v ~= owner and not (IsEntityDead(v) or v:IsInLimbo()) then
+            if v.components.hauntable ~= nil and v.components.hauntable.panicable then
+                if v.components.sleeper ~= nil then
+                    v:DoTaskInTime(math.random(), function(target)
+                        if target:IsValid() and target.components.sleeper ~= nil then
+                            target.components.sleeper:WakeUp()
+                        end
+                    end)
+                end
+                v.components.hauntable:Panic(TUNING.ARMORWINTERSFEASTBUG_PANICTIME or 8)
+                if v.brain ~= nil then
+                    v.brain:ForceUpdate()
+                end
+                panickedanyone = true
+            end
+        end
+    end
+    if panickedanyone then
+        owner:PushEvent("ms_wintersfeastbugarmorring")
+    end
 end
 -- 复活
 function Devourer:Rebirth(player)
@@ -2889,6 +2974,11 @@ function Devourer:EquipUpdate(inst, owner)
             -- 初始化铥矿头功能
             inst._pseudo_invincible = CreatePseudoInvincibilitySystem(self, owner)
         end
+
+        -- 叮当盔甲：被攻击/格挡时恐慌周围普通生物(同时需要 attacked + blocked 事件)
+        if stats.wintersfeast_scare then
+            attacked = true
+        end
         
         -- 骨头盔甲免伤
         if stats.resistance then
@@ -3296,6 +3386,16 @@ function Devourer:EquipUpdate(inst, owner)
         self:AddPlayerTag(owner, "batdisguise", "蝙蝠伪装")
         self:AddPlayerTag(owner, "spiderdisguise" ,"蜘蛛伪装")
         self:AddPlayerTag(owner, "rabbitdisguise" ,"兔子伪装")
+        -- 鲨鱼伪装(霜鳍帽/小精灵帽)：官方同时挂 scarytooceanprey(海鱼逃跑) + sharkdisguise(鲨鱼不索敌)
+        if stats.scarytooceanprey then
+            self:AddPlayerTag(owner, "scarytooceanprey", "鲨鱼伪装")
+            if not owner:HasTag("sharkdisguise") then
+                self.tags = self.tags or {}
+                self.tags.sharkdisguise = true
+                owner:AddTag("sharkdisguise")
+                add_utils.debug_print("[角色标签] 已添加: sharkdisguise (鲨鱼伪装)")
+            end
+        end
         self:AddPlayerTag(owner, "ghost_ally", "幽灵盟友")
         self:AddPlayerTag(owner, "master_crewman", "海盗水手")
         self:AddPlayerTag(owner, "boat_health_buffer", "海盗船长")   
@@ -3356,6 +3456,20 @@ function Devourer:EquipUpdate(inst, owner)
                 self:On_Attacked(owner, data)
             end
             inst:ListenForEvent("attacked", inst._on_attacked, owner)
+            -- 叮当盔甲：格挡时也触发恐慌(官方 armor_wintersfeastbug 同款双事件)
+            if stats.wintersfeast_scare then
+                if inst._on_blocked then
+                    inst:RemoveEventCallback("blocked", inst._on_blocked, owner)
+                    inst._on_blocked = nil
+                end
+                inst._on_blocked = function(owner, data)
+                    self:On_Blocked(owner, data)
+                end
+                inst:ListenForEvent("blocked", inst._on_blocked, owner)
+            elseif inst._on_blocked then
+                inst:RemoveEventCallback("blocked", inst._on_blocked, owner)
+                inst._on_blocked = nil
+            end
         end
 
         if equip then    -- 切换装备监听
@@ -3511,6 +3625,9 @@ function Devourer:EquipUpdate(inst, owner)
 
         self:CheckTurretBinding()
 
+        -- 水面行走：装备/属性刷新时按当前开关和来源重算(踏水优先，滑行次之)
+        self:UpdateWaterWalkState(owner)
+
         StartMainTask(inst)
     end
 end
@@ -3653,10 +3770,8 @@ function Devourer:UnEquipUpdate(inst, owner)
             inst._original_freeze_res = nil
         end
 
-        -- 踏水关闭
-        if (stats.treadwater and stats.treadwater > 0) or (stats.voidwalk and stats.voidwalk > 0) then
-            self:SetTreadWater(false)  -- 这会自动处理饥饿修正和碰撞恢复
-        end
+        -- 踏水/滑行关闭(统一清理，饥饿修正/物理/溺水判定/滑行组件一起收)
+        self:ClearWaterWalk(owner)
         
         -- 诅咒解析,移除诅咒物品监听器
         if stats.monkey_token and stats.monkey_token >= 5 and inst._token_destroy_listener then
@@ -3804,6 +3919,8 @@ function Devourer:UnEquipUpdate(inst, owner)
         self:RemovePlayerTag(owner, "batdisguise")
         self:RemovePlayerTag(owner, "spiderdisguise")
         self:RemovePlayerTag(owner, "rabbitdisguise")
+        self:RemovePlayerTag(owner, "scarytooceanprey")
+        self:RemovePlayerTag(owner, "sharkdisguise")
         self:RemovePlayerTag(owner, "ghost_ally")
         self:RemovePlayerTag(owner, "master_crewman")
         self:RemovePlayerTag(owner, "boat_health_buffer")
@@ -3838,6 +3955,11 @@ function Devourer:UnEquipUpdate(inst, owner)
         if inst._on_attacked then
             inst:RemoveEventCallback("attacked", inst._on_attacked, owner)
             inst._on_attacked = nil
+        end
+
+        if inst._on_blocked then
+            inst:RemoveEventCallback("blocked", inst._on_blocked, owner)
+            inst._on_blocked = nil
         end
 
         add_utils.debug_print("[UnEquipUpdate] checking listeners, _on_equip=" .. tostring(inst._on_equip ~= nil) .. ", _on_unequip=" .. tostring(inst._on_unequip ~= nil) .. ", inst=" .. tostring(inst))
@@ -4121,6 +4243,9 @@ function Devourer:Upgrade()
         rabbitdisguise = false, -- 兔子伪装
         treadwater = 0,         -- 水面行走
         voidwalk = 0,           -- 虚空行走
+        glide = 0,              -- 滑行点数(霜鳍帽/小精灵帽)
+        scarytooceanprey = false, -- 鲨鱼伪装(海鱼/鲨鱼不追)
+        wintersfeast_scare = false, -- 叮当盔甲：受击恐慌周围普通生物(2级解锁)
         monkey_token = 0,       -- 诅咒解析
         add_slot_cols = 0,       -- 背包格子行数，默认1，也就是2*2，如果0的话就是2*1
         basereflect = 0,        -- 物理反弹伤害
@@ -4616,9 +4741,10 @@ function Devourer:Upgrade()
         start_auto_light(self, owner)
     end
 
-    -- 踏水/虚空行走的饥饿倍率只在开关切换时算过一次，吞噬新踏水物品后按新 stats 重算
-    if self.control_switch and self.control_switch.TreadWater == 2 then
-        self:RefreshTreadWaterHungerCost(owner)
+    -- 踏水/滑行状态按最新 stats 重算(吞噬新来源、升级解锁、互斥都能立刻生效)
+    if owner ~= nil and owner:IsValid()
+        and inst.components.equippable ~= nil and inst.components.equippable:IsEquipped() then
+        self:UpdateWaterWalkState(owner)
     end
 
     self:UpdateTorchAura()
@@ -5015,59 +5141,419 @@ function Devourer:_SyncModsndEventsShow()
     self.inst.replica.devourer:_SyncUpgradeShows(batch, self:BumpSyncVersion("shows"))
 end
 
--- 踏水/虚空行走的饥饿倍率依赖 stats.treadwater / stats.voidwalk，但 SetTreadWater
--- 只在开关切换、卸下背包、跳跃落地时被调用。吞噬新的踏水物品后 Upgrade 会重算
--- stats，倍率却锁死在旧值(和光源半径的 bug 同源)。单独抽出来只更新 hunger
--- modifier，不碰物理碰撞掩码/瞬移，这样 Upgrade 每次调用都是安全的。
-function Devourer:RefreshTreadWaterHungerCost(owner)
-    if not self.control_switch or self.control_switch.TreadWater ~= 2 then return end
-    owner = owner or (self.inst.components.inventoryitem
-        and (self.inst.components.inventoryitem:GetGrandOwner() or self.inst.components.inventoryitem.owner))
-    if not owner or not owner.components or not owner.components.hunger then return end
-    local stats = self.stats or {}
-    local is_cave = TheWorld:HasTag("cave")
-    local hunger_rate = is_cave and voidwalk_hungerrate or treadwater_hungerrate
-    -- 按世界类型显式取值：原写法 is_cave and stats.voidwalk or stats.treadwater
-    -- 在 voidwalk 为 nil(没吞过虚空物品)时会退到 treadwater，洞穴里会算错减免
-    local reduce_hunger = is_cave and (stats.voidwalk or 0) or (stats.treadwater or 0)
-    local cost_multiplier = math.max(hunger_rate - reduce_hunger, 1)
-    owner.components.hunger.burnratemodifiers:SetModifier(
-        self.inst,
-        cost_multiplier,
-        "devourer_pack_treadwater"
-    )
-    add_utils.debug_print(string.format("[Devourer] 刷新踏水饥饿倍率: %.2f (洞穴:%s 减免:%.2f) guid:%s",
-        cost_multiplier, tostring(is_cave), reduce_hunger, tostring(self.inst.GUID)))
+-- ============================================
+-- 水面行走：踏水 / 虚空行走 / 滑行 统一协调
+-- 优先级：踏水(地表)/虚空行走(洞穴) > 滑行
+-- 同时开启时踏水生效，滑行组件不挂载(避免饥饿叠乘/物理打架)
+-- ============================================
+local WATERWALK_TREAD = "tread"
+local WATERWALK_GLIDE = "glide"
+local WATERWALK_NONE = "none"
+
+local function GetWaterWalkOwner(inst)
+    local item = inst.components.inventoryitem
+    if not item then return nil end
+    return item:GetGrandOwner() or item.owner
 end
 
-function Devourer:SetTreadWater(enable)
-    local owner = self.inst.components.inventoryitem and (self.inst.components.inventoryitem:GetGrandOwner() or self.inst.components.inventoryitem.owner)
-    if not owner or not owner.Physics then
-        return
+local function IsSurfaceWaterAt(owner)
+    if owner == nil or not owner:IsValid() then return false end
+    if owner:GetCurrentPlatform() ~= nil then return false end
+    local x, y, z = owner.Transform:GetWorldPosition()
+    return IsOceanOrIceAtPoint(x, y, z) == true
+end
+
+-- 当前应该生效的水面行走模式
+-- 单开关 TreadWater 档位：1 关闭 / 2 踏水(洞穴=虚空行走) / 3 滑行
+-- 地表档位 2 但没解锁踏水或背包没到3级时，自动按滑行处理(只要解锁了滑行)
+function Devourer:GetWaterWalkMode()
+    local cs = self.control_switch or {}
+    local stats = self.stats or {}
+    local is_cave = TheWorld:HasTag("cave")
+    local owner = GetWaterWalkOwner(self.inst)
+    if owner == nil or not owner:IsValid() then
+        return WATERWALK_NONE, is_cave
     end
-    -- ===== 物理系统设置(通用逻辑) =====
+    if owner:HasTag("playerghost") or (owner.components.health and owner.components.health:IsDead()) then
+        return WATERWALK_NONE, is_cave
+    end
+    local value = cs.TreadWater or 1
+    local lv = (self.packlv and self.packlv.level) or 1
+    if value == 2 then
+        if is_cave then
+            if (stats.voidwalk or 0) > 0 then
+                return WATERWALK_TREAD, is_cave
+            end
+        elseif lv >= 3 and (stats.treadwater or 0) > 0 then
+            return WATERWALK_TREAD, is_cave
+        elseif (stats.glide or 0) > 0 then
+            return WATERWALK_GLIDE, is_cave
+        end
+    elseif value == 3 then
+        if not is_cave and (stats.glide or 0) > 0 then
+            return WATERWALK_GLIDE, is_cave
+        end
+    end
+    return WATERWALK_NONE, is_cave
+end
+
+-- 地表把"名不副实"的档位纠正成实际档位：
+-- 踏水档(2)但没解锁踏水/没到3级 → 有滑行就存成滑行档(3)，没有就关掉(1)
+-- 滑行档(3)但没解锁滑行 → 关掉(1)
+-- 洞穴不纠正(滑行档在洞穴里暂停，回地表自动恢复；开启档缺虚空行走来源也只是暂停)
+function Devourer:_NormalizeWaterWalkSwitch()
+    local cs = self.control_switch
+    if cs == nil then return false end
+    local v = cs.TreadWater or 1
+    local new_v = v
+    if not TheWorld:HasTag("cave") then
+        local stats = self.stats or {}
+        local lv = (self.packlv and self.packlv.level) or 1
+        if v == 2 then
+            if not (lv >= 3 and (stats.treadwater or 0) > 0) then
+                new_v = ((stats.glide or 0) > 0) and 3 or 1
+            end
+        elseif v == 3 then
+            if (stats.glide or 0) <= 0 then
+                new_v = 1
+            end
+        end
+    end
+    if new_v ~= v then
+        cs.TreadWater = new_v
+        add_utils.debug_print(string.format("[水面行走] 档位纠正 %s -> %s (地表无踏水条件) guid:%s",
+            tostring(v), tostring(new_v), tostring(self.inst.GUID)))
+        return true
+    end
+    return false
+end
+
+-- 踏水物理碰撞/溺免
+function Devourer:_SetTreadWaterPhysics(owner, enable)
+    if owner == nil or not owner:IsValid() or owner.Physics == nil then return end
     owner.Physics:ClearCollisionMask()
     owner.Physics:CollidesWith(enable and COLLISION.GROUND or COLLISION.WORLD)
     for _, mask in ipairs({COLLISION.OBSTACLES, COLLISION.SMALLOBSTACLES, COLLISION.CHARACTERS, COLLISION.GIANTS}) do
         owner.Physics:CollidesWith(mask)
     end
     owner.Physics:Teleport(owner.Transform:GetWorldPosition())
-
-    -- 溺水组件控制
     if owner.components.drownable then
         owner.components.drownable.enabled = not enable
     end
-    -- 开关状态先落地：原写法在没有 hunger 组件时直接 return，开关和效果会不同步
-    self.control_switch.TreadWater = enable and 2 or 1
-    -- ===== 饥饿系统(分洞穴/非洞穴) =====
-    if enable then
-        self:RefreshTreadWaterHungerCost(owner)
-    elseif owner.components.hunger then
-        owner.components.hunger.burnratemodifiers:RemoveModifier(
-            self.inst,
-            "devourer_pack_treadwater"
-        )
+    -- 供 init/combat_patches.lua 在 jumpout 的 ToggleOnPhysics 之后恢复踏水碰撞掩码
+    owner._is_treading_water_active = enable or nil
+end
+
+-- 踏水/虚空行走的饥饿倍率：地表只在海面/海冰上扣，洞穴虚空行走维持 12 倍基准
+function Devourer:RefreshTreadWaterHungerCost(owner)
+    owner = owner or GetWaterWalkOwner(self.inst)
+    if owner == nil or not owner:IsValid() or not owner.components or not owner.components.hunger then return end
+    local cs = self.control_switch or {}
+    local stats = self.stats or {}
+    local is_cave = TheWorld:HasTag("cave")
+    local mult = 1
+    if self._waterwalk_mode == WATERWALK_TREAD and cs.TreadWater == 2 then
+        if is_cave then
+            mult = math.max(voidwalk_hungerrate - (stats.voidwalk or 0), 1)
+        elseif IsSurfaceWaterAt(owner) then
+            mult = math.max(treadwater_hungerrate - (stats.treadwater or 0), 1)
+        end
     end
+    if mult > 1 then
+        owner.components.hunger.burnratemodifiers:SetModifier(self.inst, mult, "devourer_pack_treadwater")
+    else
+        owner.components.hunger.burnratemodifiers:RemoveModifier(self.inst, "devourer_pack_treadwater")
+    end
+    if self._tread_hunger_written ~= mult then
+        self._tread_hunger_written = mult
+        add_utils.debug_print(string.format("[Devourer] 刷新踏水饥饿倍率: %.2f (洞穴:%s 模式:%s) guid:%s",
+            mult, tostring(is_cave), tostring(self._waterwalk_mode), tostring(self.inst.GUID)))
+    end
+end
+
+-- 滑行饥饿倍率：只在真正滑行(IsSkating)时生效
+function Devourer:RefreshGlideHungerCost(owner)
+    owner = owner or GetWaterWalkOwner(self.inst)
+    if owner == nil or not owner:IsValid() or not owner.components or not owner.components.hunger then return end
+    local ice = owner.components.iceskater
+    local skating = ice ~= nil and ice:IsSkating() == true
+    if self._waterwalk_mode == WATERWALK_GLIDE and skating then
+        local mult = math.max(glide_hungerrate - ((self.stats or {}).glide or 0), 1)
+        owner.components.hunger.burnratemodifiers:SetModifier(self.inst, mult, "devourer_pack_glide")
+        if self._glide_hunger_written ~= mult then
+            self._glide_hunger_written = mult
+            add_utils.debug_print(string.format("[Devourer] 刷新滑行饥饿倍率: %.2f guid:%s", mult, tostring(self.inst.GUID)))
+        end
+    else
+        owner.components.hunger.burnratemodifiers:RemoveModifier(self.inst, "devourer_pack_glide")
+    end
+end
+
+-- 踏水水面水波 + 水声(官方 wake_small + 官方水面脚步声)
+function Devourer:SpawnTreadWaterWake(owner)
+    if owner == nil or not owner:IsValid() then return end
+    local x, y, z = owner.Transform:GetWorldPosition()
+    local rot = owner.Transform:GetRotation()
+    local theta = rot * DEGREES
+    if PrefabExists("wake_small") then
+        local wake = SpawnPrefab("wake_small")
+        if wake ~= nil and wake.Transform ~= nil then
+            wake.Transform:SetPosition(x - 0.45 * math.cos(theta), y, z + 0.45 * math.sin(theta))
+            wake.Transform:SetRotation(rot - 90)
+        end
+    end
+    if owner.SoundEmitter ~= nil then
+        owner.SoundEmitter:PlaySound("turnoftides/common/together/water/swim/walk_water_med", nil, 0.3)
+    end
+end
+
+function Devourer:_TreadWaterTick(owner)
+    if owner == nil or not owner:IsValid() then return end
+    if self._waterwalk_mode ~= WATERWALK_TREAD then return end
+    if self:GetWaterWalkMode() ~= WATERWALK_TREAD then
+        self:UpdateWaterWalkState(owner)
+        return
+    end
+    self:RefreshTreadWaterHungerCost(owner)
+    if TheWorld:HasTag("cave") then return end
+    if not IsSurfaceWaterAt(owner) then return end
+    local sg = owner.sg
+    if sg == nil or not (sg:HasStateTag("moving") or sg:HasStateTag("running")) then return end
+    local now = GetTime()
+    if now - (self._last_wake_time or -999) < TREAD_WATER_WAKE_INTERVAL then return end
+    self._last_wake_time = now
+    self:SpawnTreadWaterWake(owner)
+end
+
+function Devourer:_StopTreadWaterTask()
+    if self._tread_water_task ~= nil then
+        self._tread_water_task:Cancel()
+        self._tread_water_task = nil
+    end
+end
+
+function Devourer:_StartTreadWaterTask(owner)
+    self:_StopTreadWaterTask()
+    if owner == nil or not owner:IsValid() then return end
+    self._tread_water_task = owner:DoPeriodicTask(TREAD_WATER_TICK, function()
+        self:_TreadWaterTick(owner)
+    end)
+end
+
+-- 滑行：沿用官方 iceskater 组件(冰面特效/停下落水逻辑全走官方)
+function Devourer:_EnsureGlideComponent(owner)
+    if owner == nil or not owner:IsValid() then return end
+    if owner.components.iceskater ~= nil then return end
+    owner:AddComponent("iceskater")
+    self._glide_owned_ice = true
+end
+
+-- 官方 iceskater_fx 滑行时会自己挂 "iceskating" ×1.33 饥饿修正，
+-- 我们统一走自己的倍率，事件触发后立刻把它摘掉
+function Devourer:_StripOfficialSkatingHunger(owner)
+    if owner == nil or not owner:IsValid() then return end
+    local ice = owner.components.iceskater
+    local fx = ice and ice.fx
+    if fx ~= nil and owner.components.hunger ~= nil then
+        owner.components.hunger.burnratemodifiers:RemoveModifier(fx, "iceskating")
+    end
+end
+
+function Devourer:_AttachGlideHungerListeners(owner)
+    if self._on_start_iceskating ~= nil or owner == nil or not owner:IsValid() then return end
+    local inst = self.inst
+    self._on_start_iceskating = function()
+        self:_StripOfficialSkatingHunger(owner)
+        self:RefreshGlideHungerCost(owner)
+    end
+    self._on_stop_iceskating = function()
+        self:RefreshGlideHungerCost(owner)
+    end
+    inst:ListenForEvent("starticeskating", self._on_start_iceskating, owner)
+    inst:ListenForEvent("stopiceskating", self._on_stop_iceskating, owner)
+end
+
+function Devourer:_DetachGlideHungerListeners(owner)
+    local inst = self.inst
+    if self._on_start_iceskating ~= nil then
+        if owner ~= nil and owner:IsValid() then
+            inst:RemoveEventCallback("starticeskating", self._on_start_iceskating, owner)
+        end
+        self._on_start_iceskating = nil
+    end
+    if self._on_stop_iceskating ~= nil then
+        if owner ~= nil and owner:IsValid() then
+            inst:RemoveEventCallback("stopiceskating", self._on_stop_iceskating, owner)
+        end
+        self._on_stop_iceskating = nil
+    end
+end
+
+function Devourer:_StopGlideWatcher(owner)
+    if self._glide_watch_task ~= nil then
+        self._glide_watch_task:Cancel()
+        self._glide_watch_task = nil
+    end
+    self:_DetachGlideHungerListeners(owner)
+end
+
+function Devourer:_StartGlideWatcher(owner)
+    self:_StopGlideWatcher(owner)
+    if owner == nil or not owner:IsValid() then return end
+    self:_EnsureGlideComponent(owner)
+    self:_AttachGlideHungerListeners(owner)
+    self._glide_watch_task = owner:DoPeriodicTask(GLIDE_TICK, function()
+        if not owner:IsValid() then return end
+        if self._waterwalk_mode ~= WATERWALK_GLIDE then return end
+        if owner.components.iceskater == nil then
+            -- 真帽子卸下/其它逻辑把组件删了，恢复我们的滑行组件
+            self:_EnsureGlideComponent(owner)
+        end
+        self:_StripOfficialSkatingHunger(owner)
+        self:RefreshGlideHungerCost(owner)
+        if TheWorld:HasTag("cave") then
+            self:UpdateWaterWalkState(owner)
+        end
+    end)
+end
+
+-- 结束滑行：只移除我们自己加的 iceskater；真帽子给的组件不碰
+-- keep_safe=true 时用于切回踏水：移除组件过程中屏蔽溺水判定，之后由踏水保持溺免
+function Devourer:_DeactivateGlide(owner, keep_safe)
+    if owner ~= nil and owner:IsValid() then
+        self:_StopGlideWatcher(owner)
+        if owner.components.hunger ~= nil then
+            owner.components.hunger.burnratemodifiers:RemoveModifier(self.inst, "devourer_pack_glide")
+        end
+        local ice = owner.components.iceskater
+        local drownable = owner.components.drownable
+        if self._glide_owned_ice and ice ~= nil then
+            local original_check
+            if keep_safe and drownable ~= nil then
+                original_check = drownable.CheckDrownable
+                drownable.CheckDrownable = function() return false end
+            end
+            owner:RemoveComponent("iceskater")
+            if keep_safe and drownable ~= nil then
+                drownable.CheckDrownable = original_check
+                drownable.enabled = false
+            elseif drownable ~= nil and drownable.enabled ~= true then
+                -- 完全关闭滑行：归还溺水判定(官方 Stop 只在真正滑行过时才做，这里兜底
+                -- 防止"水面开滑行→原地不动→关滑行"后溺免一直没恢复)
+                drownable.enabled = true
+                if owner.sg == nil or not owner.sg:HasStateTag("jumping") then
+                    drownable:CheckDrownable()
+                end
+            end
+        elseif ice ~= nil and ice:IsSkating() and ice.fx ~= nil and owner.components.hunger ~= nil then
+            -- 组件来自玩家自己装备的真帽子：归还官方滑行饥饿修正
+            owner.components.hunger.burnratemodifiers:SetModifier(
+                ice.fx, TUNING.ICESKATER_HUNGER_RATE_MULT, "iceskating")
+        end
+    else
+        self:_StopGlideWatcher(nil)
+    end
+    self._glide_owned_ice = false
+end
+
+-- 统一刷新水面行走状态(开关切换/升级/装备/读档/跳跃恢复都走这里)
+function Devourer:UpdateWaterWalkState(owner)
+    owner = owner or GetWaterWalkOwner(self.inst)
+    if owner == nil or not owner:IsValid() then return end
+    if self:_NormalizeWaterWalkSwitch() and self.inst.replica ~= nil and self.inst.replica.devourer ~= nil then
+        self:_SyncControlsToReplica()
+    end
+    local old_mode = self._waterwalk_mode or WATERWALK_NONE
+    local new_mode, is_cave = self:GetWaterWalkMode()
+
+    -- 1. 离开旧模式
+    if old_mode == WATERWALK_TREAD and new_mode ~= WATERWALK_TREAD then
+        self:_StopTreadWaterTask()
+        if owner.components.hunger ~= nil then
+            owner.components.hunger.burnratemodifiers:RemoveModifier(self.inst, "devourer_pack_treadwater")
+        end
+    end
+    if old_mode == WATERWALK_GLIDE and new_mode ~= WATERWALK_GLIDE then
+        -- 切到踏水时屏蔽溺水检查，避免停在水面时被官方 Stop() 判定落水
+        self:_DeactivateGlide(owner, new_mode == WATERWALK_TREAD)
+    end
+
+    -- 2. 进入新模式
+    if new_mode == WATERWALK_TREAD then
+        self:_SetTreadWaterPhysics(owner, true)
+        self._last_wake_time = 0
+        self._waterwalk_mode = WATERWALK_TREAD
+        self:_StartTreadWaterTask(owner)
+        self:RefreshTreadWaterHungerCost(owner)
+        add_utils.debug_print(string.format("[水面行走] 模式=踏水(洞穴:%s) guid:%s", tostring(is_cave), tostring(self.inst.GUID)))
+    elseif new_mode == WATERWALK_GLIDE then
+        if old_mode ~= WATERWALK_GLIDE then
+            self:_SetTreadWaterPhysics(owner, false)
+            -- 踏水→滑行：刚从踏水切过来时人可能正站在水面上。滑行必须先"起身跑起来"
+            -- 才算开始(官方 iceskater 只在 running 时接管溺免)，这里先不判落水，
+            -- 等玩家迈步进入滑行、停下时再由官方 Stop() 判定掉水。
+            if old_mode == WATERWALK_TREAD and owner.components.drownable ~= nil then
+                owner.components.drownable.enabled = false
+            end
+            self._waterwalk_mode = WATERWALK_GLIDE
+            self:_StartGlideWatcher(owner)
+            add_utils.debug_print(string.format("[水面行走] 模式=滑行 guid:%s", tostring(self.inst.GUID)))
+        end
+        self:RefreshGlideHungerCost(owner)
+    else
+        self:_StopTreadWaterTask()
+        if owner.components.hunger ~= nil then
+            owner.components.hunger.burnratemodifiers:RemoveModifier(self.inst, "devourer_pack_treadwater")
+            owner.components.hunger.burnratemodifiers:RemoveModifier(self.inst, "devourer_pack_glide")
+        end
+        if old_mode == WATERWALK_TREAD then
+            self:_SetTreadWaterPhysics(owner, false)
+        end
+        self._waterwalk_mode = WATERWALK_NONE
+        add_utils.debug_print(string.format("[水面行走] 模式=关闭 guid:%s", tostring(self.inst.GUID)))
+    end
+end
+
+-- 卸下背包时清掉全部水面行走状态
+function Devourer:ClearWaterWalk(owner)
+    owner = owner or GetWaterWalkOwner(self.inst)
+    local old_mode = self._waterwalk_mode or WATERWALK_NONE
+    self:_StopTreadWaterTask()
+    if owner ~= nil and owner:IsValid() then
+        if owner.components.hunger ~= nil then
+            owner.components.hunger.burnratemodifiers:RemoveModifier(self.inst, "devourer_pack_treadwater")
+            owner.components.hunger.burnratemodifiers:RemoveModifier(self.inst, "devourer_pack_glide")
+        end
+    end
+    if old_mode == WATERWALK_GLIDE then
+        self:_DeactivateGlide(owner, false)
+    end
+    if old_mode == WATERWALK_TREAD then
+        self:_SetTreadWaterPhysics(owner, false)
+    end
+    self._waterwalk_mode = WATERWALK_NONE
+    self._glide_owned_ice = false
+    self._tread_hunger_written = nil
+    self._glide_hunger_written = nil
+    if self.control_switch ~= nil then
+        self.control_switch.TreadWater = 1
+    end
+end
+
+-- 兼容旧调用：true=确保水面行走处于开启档(不覆盖已有档位)，false=关闭
+function Devourer:SetTreadWater(enable)
+    local owner = GetWaterWalkOwner(self.inst)
+    if not owner or not owner.Physics then
+        return
+    end
+    if enable then
+        if (self.control_switch.TreadWater or 1) == 1 then
+            self.control_switch.TreadWater = 2
+        end
+    else
+        self.control_switch.TreadWater = 1
+    end
+    self:UpdateWaterWalkState(owner)
 end
 
 -- 应用防水开关(运行时切换)
@@ -5141,18 +5627,40 @@ function Devourer:_HandleMoonrockCheck()
     TheNet:Announce(msg)
 end
 
--- 处理踏水功能
+-- 处理水面行走开关：1 关闭 / 2 踏水(洞穴=开启/虚空行走) / 3 滑行
 function Devourer:_HandleTreadWater(value)
-    local owner = self.inst.components.inventoryitem and (self.inst.components.inventoryitem:GetGrandOwner() or self.inst.components.inventoryitem.owner)
+    local owner = GetWaterWalkOwner(self.inst)
     if not owner then return end
     local is_cave = TheWorld:HasTag("cave")
-    if is_cave and (not self.stats.voidwalk or self.stats.voidwalk <= 0) then
-        return STRINGS.DP_DevourerPack.NOT_TREADWATER_CAVE
-    elseif not is_cave and (not self.stats.treadwater or self.stats.treadwater <= 0) then
-        return STRINGS.DP_DevourerPack.NOT_TREADWATER
+    local lv = (self.packlv and self.packlv.level) or 1
+    local stats = self.stats or {}
+    local new_value = value
+    if value == 2 then
+        if is_cave then
+            if (stats.voidwalk or 0) <= 0 then
+                return STRINGS.DP_DevourerPack.NOT_TREADWATER_CAVE
+            end
+        elseif not (lv >= 3 and (stats.treadwater or 0) > 0) then
+            -- 没解锁踏水或背包没到3级：解锁了滑行就直接切到滑行档，而不是停在踏水档
+            if (stats.glide or 0) > 0 then
+                new_value = 3
+            elseif lv < 3 then
+                return STRINGS.DP_DevourerPack.CONTROL_LOCK.NEED_LV3
+            else
+                return STRINGS.DP_DevourerPack.NOT_TREADWATER
+            end
+        end
+    elseif value == 3 then
+        if is_cave then
+            return STRINGS.DP_DevourerPack.NOT_GLIDE_CAVE
+        end
+        if (stats.glide or 0) <= 0 then
+            return STRINGS.DP_DevourerPack.NOT_GLIDE
+        end
     end
-    -- 设置实际效果
-    self:SetTreadWater(value == 2)
+    -- 关闭时不再做来源检查(否则洞穴里没虚空来源会关不掉)
+    self.control_switch.TreadWater = new_value
+    self:UpdateWaterWalkState(owner)
     return nil
 end
 
@@ -5176,6 +5684,13 @@ end
 
 function Devourer:OnRemoveFromEntity()
     self:_StopWindHover()
+    self:_StopTreadWaterTask()
+    local owner = GetWaterWalkOwner(self.inst)
+    if self._waterwalk_mode == WATERWALK_GLIDE then
+        self:_DeactivateGlide(owner, false)
+    end
+    self:_StopGlideWatcher(owner)
+    self._waterwalk_mode = WATERWALK_NONE
 end
 
 -- 风之力：套装齐(羽毛扇+天气风向标)+ 控制面板开关打开 → 给携带者挂 notraptrigger
@@ -5186,15 +5701,21 @@ function Devourer:UpdateWindForceTag()
     if not (inst and inst:IsValid()) then return end
     local item = inst.components.inventoryitem
     local owner = item and (item:GetGrandOwner() or item.owner) or nil
-    if owner == nil or not owner:IsValid() then
-        self:_StopWindHover()
-        return
-    end
-    if self:CheckSuit("notraptrigger") and self:CheckControlSwitch("WindForce", 2) then
+    if owner ~= nil and not owner:IsValid() then owner = nil end
+    -- 吞噬物品可以不用背着，但风之力标签/悬浮只在"背包真的穿在身上"时生效：
+    -- 在物品栏/箱子里/丢在地上时 GetGrandOwner 仍可能拿到玩家，必须用 IsEquipped 区分。
+    local equippable = inst.components.equippable
+    local equipped = equippable ~= nil and equippable:IsEquipped()
+    if equipped and owner ~= nil and owner:HasTag("player")
+        and self:CheckSuit("notraptrigger") and self:CheckControlSwitch("WindForce", 2) then
+        self._wind_force_owner = owner
         self:AddPlayerTag(owner, "notraptrigger", "风之力")
         self:_StartWindHover(owner)
     else
-        self:RemovePlayerTag(owner, "notraptrigger")
+        -- 丢到地上时 owner 已经是 nil，用挂标签时记下的玩家去摘，避免标签残留在旧主人身上
+        local target = self._wind_force_owner or owner
+        self._wind_force_owner = nil
+        self:RemovePlayerTag(target, "notraptrigger")
         self:_StopWindHover()
     end
 end
@@ -5207,7 +5728,10 @@ function Devourer:UpdateShadowLureTag()
     if not (inst and inst:IsValid()) then return end
     local item = inst.components.inventoryitem
     local owner = item and (item:GetGrandOwner() or item.owner) or nil
-    local enabled = owner ~= nil and owner:IsValid()
+    local equippable = inst.components.equippable
+    -- 同样只在穿着时生效：丢在地上/放物品栏里的背包不该继续吸引影怪
+    local equipped = equippable ~= nil and equippable:IsEquipped()
+    local enabled = equipped and owner ~= nil and owner:IsValid()
         and self.stats and self.stats.shadowlure
         and self:CheckControlSwitch("ShadowLure", 2)
     if enabled then
@@ -5635,7 +6159,8 @@ function Devourer:_ReplayTurretFeeds()
     end
     for prefab, effect in pairs(self.upgrade_effects or {}) do
         local feed = TURRET_FEED_ITEMS[prefab]
-        if feed ~= nil and effect.enab then
+        -- 依赖 UM 的炮塔用途(羽毛扇防烟)：没装 UM 时补喂也不生效，避免炮塔面板多出"防烟"
+        if feed ~= nil and effect.enab and not (feed.um_only and not ModCompatUtil.HasUncompromising()) then
             local times = effect.cur or 1
             -- 一件材料可以同时给能力和扩距，所以这里顺序结算，不是互斥分支
             if feed.module then
@@ -5663,11 +6188,17 @@ end
 -- count 是本次实际消耗的数量(堆叠材料会一次喂多层)。返回要替换普通吞噬公告的文案，nil 表示沿用普通公告。
 function Devourer:_ApplyTurretFeed(item, count)
     local prefab = item.prefab
+    local feed = TURRET_FEED_ITEMS[prefab]
+    -- 炮塔用途完全依赖关联模组(目前只有羽毛扇防烟，依赖永不妥协)：没开该模组时
+    -- 这件物品就按普通吞噬物品处理，不喂炮塔、公告里也不提炮塔/眼球炮塔。
+    if feed.um_only and not ModCompatUtil.HasUncompromising() then
+        return nil
+    end
     local data = self:GetTurretData()
     if data == nil then
-        return STRINGS.DP_DevourerPack.TURRET_NO_TURRET
+        -- 第二个返回值 true = 这是"还没吞噬眼球炮塔"的提示：直接接在效果后面，不用"；"分隔
+        return STRINGS.DP_DevourerPack.TURRET_NEED_TURRET, true
     end
-    local feed = TURRET_FEED_ITEMS[prefab]
     local msgs = {}
     -- 同一件材料可以同时给能力和扩距(龙鳞火炉/冰眼结晶器/暗影伞)，逐条结算完合并成一句公告
     if feed.module then
@@ -5678,7 +6209,9 @@ function Devourer:_ApplyTurretFeed(item, count)
             added = added + 1
         end
         if added > 0 then
-            table.insert(msgs, string.format(STRINGS.DP_DevourerPack.TURRET_UPGRADE, data:GetLevelsText()))
+            -- 只报这次新增的数值/能力(不再把炮塔全量数值连同为 0 的项一起刷出来)
+            local delta = data:GetFeedDeltaText(prefab, added) or data:GetLevelsText()
+            table.insert(msgs, string.format(STRINGS.DP_DevourerPack.TURRET_UPGRADE, delta))
         end
     end
     if feed.field ~= nil and not data[feed.field] then
@@ -5742,9 +6275,10 @@ function Devourer:OnDevourer(item, owner)
     end
 
     -- 炮塔用途物品：按本次实际消耗的数量喂炮塔(没绑炮塔就只记背包的账)
-    local turret_msg = nil
+    -- turret_hint = true 表示 turret_msg 是"（需吞噬眼球炮塔）"提示，拼接时直接跟在效果后面
+    local turret_msg, turret_hint = nil, false
     if TURRET_FEED_ITEMS[prefab] ~= nil then
-        turret_msg = self:_ApplyTurretFeed(item, to_consume)
+        turret_msg, turret_hint = self:_ApplyTurretFeed(item, to_consume)
     end
 
     -- 更新cur值(仅在max存在时)
@@ -5806,15 +6340,26 @@ function Devourer:OnDevourer(item, owner)
     fx.Transform:SetPosition(x, y, z)
     -- 生成效果描述
     local effectDesc = self:GetEffectDescription(prefab, to_consume)
-    
-    local msg = turret_msg
-    if msg == nil then
-        msg = STRINGS.DP_DevourerPack.DELICIOUS_BASE
-        if effectDesc and effectDesc ~= "" then
-            msg = msg .. effectDesc
-        else
-            msg = STRINGS.DP_DevourerPack.WAIT_UNLOCK
+    local has_effect_desc = effectDesc ~= nil and effectDesc ~= ""
+        and effectDesc ~= STRINGS.DP_DevourerPack.WAIT_UNLOCK
+
+    -- 炮塔用途物品：背包自身的效果(如龙鳞火炉的保暖/加热格)和本次炮塔增量都要公告，
+    -- 不能只报炮塔那一份把背包效果吞掉；纯炮塔材料(没有背包效果)只报炮塔增量。
+    local msg
+    if has_effect_desc then
+        msg = STRINGS.DP_DevourerPack.DELICIOUS_BASE .. effectDesc
+        if turret_msg ~= nil then
+            if turret_hint then
+                -- 没吞噬眼球炮塔：正常效果后面直接加括号提示，不显示"未绑定炮塔没有可强化对象"
+                msg = msg .. turret_msg
+            else
+                msg = msg .. STRINGS.DP_DevourerPack.TURRET_FEED_SEP .. turret_msg
+            end
         end
+    elseif turret_msg ~= nil then
+        msg = STRINGS.DP_DevourerPack.DELICIOUS_BASE .. turret_msg
+    else
+        msg = STRINGS.DP_DevourerPack.WAIT_UNLOCK
     end
     TheNet:Announce(msg)
     -- 更新后同步(主机端执行)
@@ -6052,14 +6597,25 @@ function Devourer:OnLoad(data)
                 self.control_switch[key] = value
             end
         end
+        -- 旧版「踏水」和「滑行」是两个独立开关，现在合并进 TreadWater 一个档位(1关闭/2踏水/3滑行)
+        -- 旧档两者都开时按原规则踏水优先(2)；只开滑行时转成滑行档(3)
+        if data.control_switch.Glide ~= nil then
+            local old_tread = data.control_switch.TreadWater == 2
+            local old_glide = data.control_switch.Glide == 2
+            if old_tread then
+                self.control_switch.TreadWater = 2
+            elseif old_glide then
+                self.control_switch.TreadWater = 3
+            end
+        end
     end
     self.control_switch["SleepAnywhere"] = 0 -- 睡觉功能不保存状态，每次加载默认关闭
     -- 调试日志也不跟存档走：默认值来自 modinfo（add_tunings.lua 已读进 TUNING），
     -- 面板改的只对本次运行有效。旧档里可能还留着值，这里统一按 modinfo 重置。
     self.control_switch.DebugLog = TUNING.DEVOURER_DEBUG and 2 or 1
-    -- 恢复当前绑定的功能键
+    -- 恢复当前绑定的功能键(旧的滑行开关已并入水面行走)
     if data.current_bound_function then
-        self.current_bound_function = data.current_bound_function
+        self.current_bound_function = data.current_bound_function == "Glide" and "TreadWater" or data.current_bound_function
     end
     if data.upgrade_effects then
         local legacy_names = add_configs.legacy_prefab_names or {}

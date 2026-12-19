@@ -531,6 +531,9 @@ local function fn()
 
         if inst.components.devourer then
             inst.components.devourer:UpdateTorchAura()
+            -- 放进物品栏(不是穿在身上)：风之力悬浮/标签、暗影香炉吸引影怪都要撤掉
+            inst.components.devourer:UpdateWindForceTag()
+            inst.components.devourer:UpdateShadowLureTag()
         end
         
         -- 不允许放入非玩家容器
@@ -582,6 +585,9 @@ local function fn()
     inventoryitem:SetOnDroppedFn(function()
         if inst.components.devourer then
             inst.components.devourer:UpdateTorchAura()
+            -- 丢到地上(不再穿着)：撤掉风之力悬浮/标签和 shadowlure，避免人还飘着/包还引怪
+            inst.components.devourer:UpdateWindForceTag()
+            inst.components.devourer:UpdateShadowLureTag()
         end
     end)
 

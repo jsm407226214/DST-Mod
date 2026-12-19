@@ -13,6 +13,9 @@ Assets =
     Asset("ATLAS", "modicon.xml"),
     Asset("IMAGE", "images/help_queen.tex"),
     Asset("ATLAS", "images/help_queen.xml"),
+    -- 控制面板已吞噬角标：右下角绿色对勾
+    Asset("IMAGE", "images/done_check.tex"),
+    Asset("ATLAS", "images/done_check.xml"),
     -- 吞噬列表页：角色头像
     Asset("IMAGE", "images/saveslot_portraits.tex"),
     Asset("ATLAS", "images/saveslot_portraits.xml"),

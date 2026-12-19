@@ -234,3 +234,113 @@ AddComponentPostInit("burnable", function(self)
         self.StartWildfire = GuardedStartWildfire
     end
 end)
+
+-- ===== 食人花 / 眼球草(lure_guard，食人花种子)=====
+-- 三条入口都堵：
+--   1) 种子部署：官方 lureplant_bulb.lua 的 ondeploy 里直接 SpawnPrefab("lureplant")，
+--      在 Deploy 之前拦(和炮塔战损部署同一个套路：返回 true + 把物品塞回身上 + 气泡提示原因，
+--      不返回 false 免得被 ACTIONS.DEPLOY.fn 播报通用的"我做不到"把提示盖掉)；
+--   2) 食人花本体：任何来源(野生/读档/其他模组)在领域里出现 → 下一帧拔掉(连同它手下的眼球草)；
+--      先有花再有炮塔/领域扩大的情况由 DomainGuard.ClearLureInDomain 在部署/读档/吞噬时扫一遍；
+--   3) 眼球草：领域外的食人花靠 minionspawner 在半径 11 内挑点长眼球草，这里把落在领域内的候选点
+--      剔掉(与官方"候选点不够就缩 maxminions、重建 freepositions"一致)；读档带回来的旧落点在
+--      GetSpawnLocation 再挡一次，兜底再加一道生成后按落点判定删除。
+AddPrefabPostInit("lureplantbulb", function(inst)
+    if not TheWorld.ismastersim then
+        return
+    end
+    local deployable = inst.components ~= nil and inst.components.deployable or nil
+    if deployable == nil then
+        return
+    end
+    local original_Deploy = deployable.Deploy
+    deployable.Deploy = function(dpl, pt, deployer, rot)
+        if pt ~= nil and TurretData.IsPointInDomain(pt.x, pt.z, "lure_guard") then
+            if deployer ~= nil and deployer.components.talker ~= nil then
+                deployer.components.talker:Say(STRINGS.DP_DevourerPack.LURE_PLANT_BLOCKED)
+            end
+            local container = deployer ~= nil and (deployer.components.inventory or deployer.components.container) or nil
+            if container ~= nil then
+                container:GiveItem(dpl.inst)
+            end
+            return true
+        end
+        return original_Deploy(dpl, pt, deployer, rot)
+    end
+end)
+
+AddPrefabPostInit("lureplant", function(inst)
+    if not TheWorld.ismastersim then
+        return
+    end
+    inst:DoTaskInTime(0, function()
+        if not inst:IsValid() then
+            return
+        end
+        local x, _, z = inst.Transform:GetWorldPosition()
+        if TurretData.IsPointInDomain(x, z, "lure_guard") then
+            DomainGuard.RemoveLure(inst)
+        end
+    end)
+end)
+
+AddPrefabPostInit("eyeplant", function(inst)
+    if not TheWorld.ismastersim then
+        return
+    end
+    inst:DoTaskInTime(0, function()
+        if not inst:IsValid() then
+            return
+        end
+        local x, _, z = inst.Transform:GetWorldPosition()
+        if TurretData.IsPointInDomain(x, z, "lure_guard") then
+            inst:Remove()
+        end
+    end)
+end)
+
+AddComponentPostInit("minionspawner", function(self)
+    if not TheWorld.ismastersim then
+        return
+    end
+    local original_MakeSpawnLocations = self.MakeSpawnLocations
+    if original_MakeSpawnLocations ~= nil then
+        self.MakeSpawnLocations = function(s, ...)
+            local positions = original_MakeSpawnLocations(s, ...)
+            if positions == nil then
+                return nil
+            end
+            local valid = {}
+            for _, pos in ipairs(positions) do
+                if not TurretData.IsPointInDomain(pos.x, pos.z, "lure_guard") then
+                    table.insert(valid, pos)
+                end
+            end
+            if #valid == #positions then
+                return positions
+            end
+            if #valid == 0 then
+                return nil
+            end
+            -- 和官方 MakeSpawnLocations 收尾一致：候选点不够就按实际数量缩 maxminions 并重建编号表
+            s.maxminions = #valid
+            local freepositions = {}
+            for i = 1, #valid do
+                freepositions[i] = i
+            end
+            s.freepositions = freepositions
+            return valid
+        end
+    end
+    -- 读档带回来的 minionpositions 可能是领域还没建之前的旧落点：取点时再挡一次
+    local original_GetSpawnLocation = self.GetSpawnLocation
+    if original_GetSpawnLocation ~= nil then
+        self.GetSpawnLocation = function(s, num)
+            local pos = original_GetSpawnLocation(s, num)
+            if pos ~= nil and TurretData.IsPointInDomain(pos.x, pos.z, "lure_guard") then
+                return nil
+            end
+            return pos
+        end
+    end
+end)

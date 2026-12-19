@@ -31,7 +31,8 @@ AddStategraphPostInit("wilson", function(sg)
                         if inst and inst._is_treading_water_active then
                             local dev_item = add_utils.GetDevourerPack(inst)
                             if dev_item and dev_item.components.devourer then
-                                dev_item.components.devourer:SetTreadWater(true)
+                                -- 按当前档位重刷(不要硬设开启，否则会把滑行档覆盖成踏水档)
+                                dev_item.components.devourer:UpdateWaterWalkState(inst)
                             end
                         end
                     end)

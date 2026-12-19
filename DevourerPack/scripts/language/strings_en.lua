@@ -60,14 +60,21 @@ STRINGS.DEVOURER_CONTROLS = {
         default = 1  -- 默认关闭
     },
 
-    -- 踏水
+    -- Water Walk (tread water / void walk / glide): one switch, options depend on world
     TreadWater = {
-        name = "Water Treading",
-        hover = "Unlock: needs pack level 3; Strident Trident / Feathery Canvas / Pearl's Pearl (or Cracked Pearl) each add 1 point\n" ..
-                "Underground the void-walking count is used instead: Shadow Atrium / Possessed Shadow Atrium / Ancient Key\n" ..
-                "Effect: walking on water no longer triggers drowning\n" ..
-                "Cost: hunger burns at (12 - points) times the normal rate, minimum 1x, so the more you devour the less it drains",
+        name = "Water Walk",
+        hover = "Unlock: Tread Water needs pack level 3 - Strident Trident / Feathery Canvas / Pearl's Pearl (or Cracked Pearl) each add 1 point; Glide only needs Frosted Fin Cap (Frostjaw trades) or Elf Cap (Winters Feast gift), 1 point each and pack level 1 is enough\n" ..
+                "Surface: Off / Tread / Glide; without Tread Water unlocked (or below pack level 3), picking Tread switches straight to Glide\n" ..
+                "Tread Water: walking on water no longer triggers drowning; only on ocean/sea ice hunger burns at (7 - points) times the normal rate, minimum 1x; normal on land\n" ..
+                "Glide: skate on the ocean (official ice/splash fx); stopping, acting, or being knocked back drops you into the water; hunger burns at (7 - points) times while skating, minimum 1x\n" ..
+                "Caves: Off / On (Void Walk); hunger burns at (12 - points) times the normal rate, minimum 1x; cannot glide in caves\n" ..
+                "Shark Disguise: devouring either gliding cap grants it (ocean fish/sharks ignore you)",
         options = {
+            { text = "Off", value = 1 },
+            { text = "Tread", value = 2 },
+            { text = "Glide", value = 3 }
+        },
+        cave_options = {
             { text = "Off", value = 1 },
             { text = "On", value = 2 }
         },
@@ -92,8 +99,8 @@ STRINGS.DEVOURER_CONTROLS = {
                 "Collect more Pig Guardian pieces to unlock the cap",
         options = {
             { text = "Unsummon", value = 1 },
-            { text = "Pigman (Retaliate)", value = 2 },
-            { text = "Pigman (Aggressive)", value = 3 }
+            { text = "Retaliate", value = 2 },
+            { text = "Aggressive", value = 3 }
         },
         order = 5,
         default = 1  -- 默认关闭
@@ -428,6 +435,8 @@ STRINGS.DP_DevourerPack = {
         NOT_DEVOURED = "Not Devoured",
         EXCEPT_BLOCKED = "Excluded: %s already devoured",
         PRE_DEVOUR_BLOCKED = "Requires devouring %s first",
+        NIGHTMARE_BLOCKED = "Needs Lv3 + lunar or zero sanity",
+        PIGSKIN_BLOCKED = "Requires Clout Snout first",
         UPGRADE_MATERIAL = "Upgrade material: Lv%d",
         SPECIAL_UNLOCK = "Special unlock: 4x9 slots",
         MOD_PREFIX = "Mod: %s",
@@ -453,6 +462,8 @@ STRINGS.DP_DevourerPack = {
     TREADWATER_ON_CAVE = "Void Walk Mode On! Hunger consumption increased by %d%%",
     TREADWATER_OFF_CAVE = "Void Walk Closed",
     NOT_TREADWATER_CAVE = "Not Unlocked Void Walk Ability",
+    NOT_GLIDE = "Glide not unlocked (devour Frosted Fin Cap or Elf Cap first)",
+    NOT_GLIDE_CAVE = "Cannot glide in caves",
     STEAL_RES = "Stealing? Go fuck yourself.",
     WAIT_UNLOCK = "Upgrade to Unlock Effects",
     SUIT_TYPE_STACK = "Stacking",
@@ -588,7 +599,7 @@ STRINGS.DP_DevourerPack = {
         kc = "Cooling +%g",
         light = "Light +%d level",
         insulated = "Gained insulation",
-        dapperness = "Sanity +%d/min",
+        dapperness = "Sanity +%g/min",
         resistance = "Gained damage resistance",
         shadowdominance = "Gained shadow dominance",
         planardefense = "Gained %d planar defense",
@@ -618,6 +629,9 @@ STRINGS.DP_DevourerPack = {
         rabbitdisguise = "Rabbit Disguise",
         treadwater = "Tread Water (Teleporting and Wormholes May Cause Failure)",
         voidwalk = "Void Walk (Teleporting and Wormholes May Cause Failure)",
+        glide = "Glide",
+        scarytooceanprey = "Shark Disguise",
+        wintersfeast_scare = "Frightens nearby creatures when hit",
         add_slot_cols = "Backpack Slot Columns+%g",
         basereflect = "Physical reflect damage +%g",
         planarreflect = "Planar reflect damage +%g",
@@ -753,23 +767,47 @@ STRINGS.DP_DevourerPack.AOE_ATTACK = {
 }
 STRINGS.NAMES.DEVOURER_TURRET_ITEM = "Devourer Turret"
 STRINGS.NAMES.DEVOURER_TURRET = "Devourer Turret"
-STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET_ITEM = "An eyeball turret tamed by the Devourer, black as the abyss.\nDeploy it as a fixed turret; 5 hammer hits pack it back up. Dismantled: 1 day to repair, destroyed: 3. Every ability shares one domain radius, marked by a ring on the ground.\nFeed Deerclops Eyeball (+20) / Scales (+10) / Thick Fur (+10) / Down & Malbatross Feather (+2) for firepower, Guardian's Horn / Thulecite for armour (+800 HP and 15% reduction per level, capped at 75%), Pure Brilliance / Brightshade Husk / Spark Ark for planar attack, Pure Horror / Dreadstone / Shadow Atrium for planar defense.\nFeed a Lightning Rod / Lightning Rod Mast to cancel bolts inside the domain and heal, a Support Pillar or Dreadstone Support Pillar (either one) to keep quake debris off the domain, an Umbralla to block acid rain.\nFeed a Flingomatic / Mosquito Bomb to speed up fire suppression, a Watering Can / One-man Band / fertiliser for auto-farming, Healing Salve / Bandage / Mosquito Sack (+0.1 HP/s each) or Life Giving Amulet (+0.2 HP/s) for in-domain healing, The Lazy Forager / Magiluminescence (+0.05 sanity/s) or Enlightened Crown (+0.1 sanity/s) for in-domain sanity, or an Ice Crystaleyezer Kit / Scaled Furnace to make the field 10°C colder / warmer than ambient (cold also stops plant ignition, heat also prevents ice formation, both = offset)."
+STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET_ITEM = "An eyeball turret tamed by the Devourer, black as the abyss.\nDeploy it as a fixed turret; 5 hammer hits pack it back up. Dismantled: 1 day to repair, destroyed: 3. Every ability shares one domain radius, marked by a ring on the ground.\nFeed Deerclops Eyeball (+20) / Scales (+10) / Thick Fur (+10) / Down & Malbatross Feather (+2) for firepower, Guardian's Horn / Thulecite for armour (+800 HP and 15% reduction per level, capped at 75%), Pure Brilliance / Brightshade Husk / Spark Ark for planar attack, Pure Horror / Dreadstone / Shadow Atrium for planar defense.\nFeed a Lightning Rod / Lightning Rod Mast to cancel bolts inside the domain and heal, a Support Pillar or Dreadstone Support Pillar (either one) to keep quake debris off the domain, an Umbralla to block acid rain.\nFeed a Flingomatic / Mosquito Bomb to speed up fire suppression, a Watering Can / One-man Band / fertiliser for auto-farming, Healing Salve / Bandage / Mosquito Sack (+0.1 HP/s each) or Life Giving Amulet (+0.2 HP/s) for in-domain healing, The Lazy Forager / Magiluminescence (+0.05 sanity/s) or Enlightened Crown (+0.1 sanity/s) for in-domain sanity, or an Ice Crystaleyezer Kit / Scaled Furnace to make the field 10°C colder / warmer than ambient (cold also stops plant ignition, heat also prevents ice formation, both = offset). Feed a Lureplant Bulb to stop lureplants and eyeplants from appearing in the field."
 STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET = "Its eye never stops watching the dark."
 STRINGS.DP_DevourerPack.TURRET_LIMIT = "This pack already holds a turret"
 STRINGS.DP_DevourerPack.TURRET_NEED_RESTART = "Turret prefab is not registered yet. Fully restart the game and try again"
 STRINGS.DP_DevourerPack.TURRET_NO_ROOM = "No room in the pack for the turret"
+STRINGS.DP_DevourerPack.LURE_PLANT_BLOCKED = "Lureplants cannot grow inside the turret's field" -- shown when planting a lureplant bulb is refused inside the field
 STRINGS.DP_DevourerPack.TURRET_CREATED = "Devourer Turret absorbed into the pack"
 STRINGS.DP_DevourerPack.TURRET_BROKEN_DEPLOY_TIME = "Repairing — %s left before it can be deployed"
 STRINGS.DP_DevourerPack.TURRET_TIME_FMT = "%dm %ds"
 STRINGS.DP_DevourerPack.TURRET_TIME_FMT_SEC = "%ds"
 STRINGS.DP_DevourerPack.TURRET_FULL = "That turret upgrade is already maxed"
-STRINGS.DP_DevourerPack.TURRET_NO_TURRET = "Devoured, but this pack has no turret bound, so there is nothing to empower"
+STRINGS.DP_DevourerPack.TURRET_NEED_TURRET = " (devour an Eye Turret first)" -- short hint appended after the effect when no turret is bound
 STRINGS.DP_DevourerPack.TURRET_UPGRADE = "Turret empowered: %s"
 STRINGS.DP_DevourerPack.TURRET_CRYSTALEYE = "Turret gained a cooling field: the area's temperature is lowered"
 STRINGS.DP_DevourerPack.TURRET_HEAT = "Turret gained a warming field: the area's temperature is raised"
 STRINGS.DP_DevourerPack.TURRET_RANGE = "Turret field radius increased"
 STRINGS.DP_DevourerPack.TURRET_ORIGINTREE = "Turret gained spacetime ward: the field is immune to spacetime collapse (Origin Tree)"
 STRINGS.DP_DevourerPack.TURRET_FEED_SEP = "; " -- joins several turret effects announced for one material
+-- Turret delta announced when devouring (keys: components/devourer_turret_data.lua GetFeedDeltaText)
+-- Templates with %s take the incremented number; boolean/ability entries print as-is
+STRINGS.DP_DevourerPack.TURRET_DELTA = {
+    dmg_bonus = "ATK +%s",
+    hp_bonus = "HP +%s",
+    absorb_bonus = "damage reduction +%s%%",
+    planar_atk = "planar ATK +%s",
+    planar_def = "planar DEF +%s",
+    rod_lv = "lightning rod +%s lv",
+    firefight_lv = "firefighting +%s lv",
+    farm_lv = "farming +%s lv",
+    hp_regen = "+%s HP/s",
+    san_regen = "+%s sanity/s",
+    has_heat = "warming field",
+    lure_guard = "lureplant guard",
+    ice_lv = "no ice",
+    acid_lv = "rain dome",
+    smog_guard = "smoke guard",
+    quake_lv = "sinkhole guard",
+    cavequake_lv = "quake guard",
+    bigquake_lv = "big quake guard",
+    meteor_lv = "meteor guard",
+}
 -- Panel detail lines describing what an item does for the turret (keys: configs/add_configs.lua turret_panel_effects)
 STRINGS.DP_DevourerPack.TURRET_EFFECT_SELF = "Turret: deployable"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_EYEBALL = "Turret: attack +20"
@@ -783,6 +821,7 @@ STRINGS.DP_DevourerPack.TURRET_EFFECT_QUAKE = "Turret: antlion sinkholes stay ou
 STRINGS.DP_DevourerPack.TURRET_EFFECT_CAVEQUAKE = "Turret: cave quake debris stays out"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_BIGQUAKE = "Turret: big quake boulders stay out (includes small quakes)"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_METEOR = "Turret: meteor guard"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_LURE = "Turret: no lureplants or eyeplants spawn in the field"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_ORIGINTREE = "Turret: field is immune to spacetime collapse (needs Functional Medal)"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_ACID = "Turret: blocks rain and acid rain; frog rain stays out"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_FARM = "Turret: farming +1"
@@ -795,7 +834,7 @@ STRINGS.DP_DevourerPack.TURRET_EFFECT_PEARL = "Turret: +0.05 HP/s, +0.05 sanity/
 
 -- Only shown when Uncompromising Mode is loaded (the sandstorm line is vanilla weather, always shown)
 STRINGS.DP_DevourerPack.TURRET_EFFECT_ROD_UM = "Turret: at lightning rod Lv2, no storm lightning orbs spawn in the field"
-STRINGS.DP_DevourerPack.TURRET_EFFECT_HEAT_UM = "Turret: field is 10°C warmer, no ice, no snow piles and blizzards are nullified"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_HEAT_UM = "Turret: no snow piles spawn and blizzards are nullified"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_QUAKE_UM = "Turret: sandstorms are ignored inside the field"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_SMOG_UM = "Turret: no smoke clouds can exist in the field (smoke lowers max health)"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_CRYSTALEYE = "Turret: field is 10°C colder, plants won't ignite"
@@ -825,6 +864,7 @@ STRINGS.DP_DevourerPack.TURRET_L_ICE = "No ice"
 STRINGS.DP_DevourerPack.TURRET_L_ACID = "Rain dome"
 STRINGS.DP_DevourerPack.TURRET_L_FARM = "Farming"
 STRINGS.DP_DevourerPack.TURRET_L_SMOG = "Smoke Guard"
+STRINGS.DP_DevourerPack.TURRET_L_LURE = "Lureplant guard"
 STRINGS.DP_DevourerPack.TURRET_L_HPREGEN = "HP aura"
 STRINGS.DP_DevourerPack.TURRET_L_SANREGEN = "Sanity aura"
 STRINGS.DP_DevourerPack.TURRET_BROKEN_NAME = "Devourer Turret (Repairing)"
@@ -1565,6 +1605,8 @@ STRINGS.DP_DevourerPack.CONTROL_LOCK = {
     NEED_LUNAR = "Requires the Enlightened Crown and 5 Celestial Jewels",
     NEED_SHADOW_SANITY = "Requires the Nightmare Amulet",
     NEED_TREADWATER = "Requires a water-walking / void-walking source",
+    NEED_GLIDE = "Devour Frosted Fin Cap or Elf Cap first",
+    GLIDE_NEED_SURFACE = "Cannot glide in caves",
     NEED_PIG_SUIT = "Requires the Pig Guard set (2 pigskin items)",
     NEED_LIGHT = "Requires a light source (Miner Hat/Moggles, etc.)",
     NEED_NIGHTVISION = "Requires the 4-piece Night Vision set",

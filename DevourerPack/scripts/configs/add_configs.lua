@@ -146,6 +146,7 @@ config.excluded_extra_defense =  {
     carnivore = true,
     appetizer = true,
     notraptrigger = true,   -- 风之力(件数)
+    glide = true,           -- 滑行点数是件数计数，不吃界限突破
 }
 
 config.level_up = {
@@ -228,6 +229,8 @@ config.level_up = {
             devourer_pack_willow_ember = true, -- 余烬背包
             rocky_block_sound = true,           -- 格挡音效(1级生效)
             health_absor = true,                -- 额外减伤(1级生效)
+            glide = true,                       -- 滑行点数(1级即可解锁)
+            scarytooceanprey = true,            -- 鲨鱼伪装(1级生效)
         }
     },
     lv2 = {
@@ -320,6 +323,7 @@ config.level_up = {
             -- snow_slot = true,                   -- 制冷格子
             bloodsucking_suit = true,           -- 吸血套件数(2级生效)
             fixed_bloodsucking = true,          -- 固定吸血(2级生效)
+            wintersfeast_scare = true,          -- 叮当盔甲：受击恐慌周围普通生物(2级生效)
         }
     },
     lv3 = {
@@ -404,7 +408,8 @@ config.turret_modules = {
     support_pillar_dreadstone = { adds = { cavequake_lv = 1, bigquake_lv = 1 }, feeds = 1 }, -- 绝望石支柱/Dreadstone Pillar：升级版，小+大地震都挡
     moonrockseed = { adds = { meteor_lv = 1 }, feeds = 1 },                       -- 天体宝球/Celestial Orb：防流星雨(挂官方 meteor_protection)
     dragonflyfurnace = { adds = { has_heat = true, ice_lv = 1 }, feeds = 1 },     -- 龙鳞火炉/Scaled Furnace：升温领域 + 领域内不结冰/不生成迷你冰川
-    featherfan = { adds = { smog_guard = 1 }, feeds = 1 },                         -- 羽毛扇/Luxury Fan：领域内不允许永不妥协的烟雾(smog)存在
+    featherfan = { adds = { smog_guard = 1 }, feeds = 1, um_only = true },        -- 羽毛扇/Luxury Fan：领域内不允许永不妥协的烟雾(smog)存在(只在装了永不妥协时可供炮塔)
+    lureplantbulb = { adds = { lure_guard = true }, feeds = 1 },                   -- 食人花种子/Lureplant Bulb：领域内不生成食人花(种不出)与眼球草(见 init/domain_protection.lua)
     -- 农活(曲线：间隔 max(6, 22-2×级) 秒，每 2 级 +1 株；满配 8 级 = 6 秒 5 株)
     wateringcan = { adds = { farm_lv = 1 }, feeds = 2 },                          -- 浇水壶/Watering Can
     premiumwateringcan = { adds = { farm_lv = 2 }, feeds = 1 },                   -- 鸟嘴壶/Premium Watering Can
@@ -453,6 +458,7 @@ config.turret_panel_effects = {
     moonrockseed = "TURRET_EFFECT_METEOR",
     voidcloth_umbrella = "TURRET_EFFECT_ACID",
     dragonflyfurnace = "TURRET_EFFECT_HEAT",
+    lureplantbulb = "TURRET_EFFECT_LURE",   -- 食人花种子：领域内不生成食人花与眼球草
     medal_origin_tree = "TURRET_EFFECT_ORIGINTREE",   -- 能力勋章：本源之树(时空塌陷免疫)
     waterballoon = "TURRET_EFFECT_FIREFIGHT",
     wateringcan = "TURRET_EFFECT_FARM",
@@ -513,12 +519,13 @@ for prefab in pairs(config.turret_range_items) do
         feed.range = true
     end
 end
-for prefab in pairs(config.turret_modules) do
+for prefab, mod in pairs(config.turret_modules) do
     local feed = config.turret_feed_items[prefab]
     if feed == nil then
-        config.turret_feed_items[prefab] = { module = true }
+        config.turret_feed_items[prefab] = { module = true, um_only = mod.um_only }
     else
         feed.module = true
+        feed.um_only = mod.um_only or feed.um_only
     end
 end
 
@@ -683,7 +690,7 @@ config.upgrade_effects = {
     shadowheart_infused = { voidwalk = 1, max = 1 }, -- 附身暗影心房/Possessed Shadow Atrium：同上
     atrium_key = { voidwalk = 1, not_remove = true }, -- 远古钥匙/Ancient Key
     antlionhat = { walksinkhole = true, stronghead = 1 }, -- 刮地皮头盔/Turf-Raiser Helm
-    wagdrone_rolling = { chopwork = 0.2, minework = 0.2 },   -- 螨地爬/Terramite
+    wagdrone_rolling = { chopwork = 0.2, minework = 0.2, no_move = true },   -- 螨地爬/Terramite(非物品实体：拿背包对地上吞)
     
     alterguardianhat = { dapperness = 1, gestaltprotection = true, light = 1, gestaltattack = true, saresistance = 0.1 }, -- 启迪之冠/Enlightened Crown
     lunar_seed = { lunar = 1, max = 5 },     -- 天体珠宝/Celestial Jewel
@@ -764,6 +771,15 @@ config.upgrade_effects = {
 
 
     trunkvest_winter = { kw = 30 },         -- 松软背心/Puffy Vest
+    reflectivevest = { kc = 15, dapperness = 0.2 }, -- 清凉夏装/Summer Frest
+
+    -- 水面滑行(1级解锁)：两顶帽子各+1点滑行、保暖+10、带鲨鱼伪装
+    -- 滑行倍率 = max(7 - 滑行点数, 1) 且只在真正滑行(水面/海冰)时生效；小精灵帽是冬季盛宴活动专属
+    iceskaterhat = { kw = 10, glide = 1, scarytooceanprey = true }, -- 霜鳍帽/Frosted Fin Cap(大霜鲨交易)
+    iceskater_wfhat = { kw = 10, glide = 1, scarytooceanprey = true, event = "WINTERS_FEAST" }, -- 小精灵帽/Elf Cap(冬季盛宴)
+
+    -- 叮当盔甲(冬季盛宴)：防御+5%、保暖+10；被攻击/格挡时恐慌周围普通生物(2级解锁)
+    armor_wintersfeastbug = { defense = 0.05, kw = 10, wintersfeast_scare = true, event = "WINTERS_FEAST" }, -- 叮当盔甲/Chiming Armor
 
     -- 猪人守护：猪皮制品三件套(橄榄球头盔/火腿棒/猪鼻铸币)，见 config.suits.pig_guard_suit
     footballhat = { pig_guard_suit = 1 },   -- 橄榄球头盔/Football Helmet
@@ -808,11 +824,11 @@ config.upgrade_effects = {
 
 
     -- 不可移动的物品
-    icepack = { no_move = true, preserver = 0.1, add_slot_cols = 1, skin_unlock = true },         -- 保鲜背包/Insulated Pack
-    spicepack = { no_move = true, preserver = 0.1, add_slot_cols = 1, skin_unlock = true },       -- 厨师袋/Chef Pouch
-    piggyback = { no_move = true, add_slot_cols = 1, skin_unlock = true },        -- 猪皮包/Piggyback
-    krampus_sack = { no_move = true, add_slot_cols = 2, skin_unlock = true },     -- 坎普斯背包/Krampus Sack
-    seedpouch = { no_move = true, skin_unlock = true },       -- 种子袋/Seed Pouch(只解锁外观，摆地上用背包吞)
+    icepack = { two_way = true, preserver = 0.1, add_slot_cols = 1, skin_unlock = true },         -- 保鲜背包/Insulated Pack(可装备背包：双向吞噬)
+    spicepack = { two_way = true, preserver = 0.1, add_slot_cols = 1, skin_unlock = true },       -- 厨师袋/Chef Pouch(可装备背包：双向吞噬)
+    piggyback = { two_way = true, add_slot_cols = 1, skin_unlock = true },        -- 猪皮包/Piggyback(可装备背包：双向吞噬)
+    krampus_sack = { two_way = true, add_slot_cols = 2, skin_unlock = true },     -- 坎普斯背包/Krampus Sack(可装备背包：双向吞噬)
+    seedpouch = { two_way = true, skin_unlock = true },       -- 种子袋/Seed Pouch(只解锁外观；双向吞噬)
     -- backpack = { no_move = true },          -- 背包/Backpack
     
     stafflight = { no_move = true, kw = 30, dapperness = 0.5, light = 0.5 }, -- 矮星
@@ -891,6 +907,7 @@ config.upgrade_effects = {
     healingsalve = { turret_feed = true, max = 1 },              -- 治疗药膏/Healing Salve：恢复光环+1 级/个
     bandage = { turret_feed = true, max = 1 },                   -- 绷带/Bandage：恢复光环+1 级/个
     mosquitosack = { turret_feed = true, max = 1 },              -- 蚊子血囊/Mosquito Sack：恢复光环+1 级
+    lureplantbulb = { turret_feed = true, max = 1 },             -- 食人花种子/Lureplant Bulb：炮塔领域内不生成食人花与眼球草
 }
 
 -- 纯炮塔物品(turret_feed，本身没有背包属性)要先有炮塔才允许吞：声明式前置吞噬。
@@ -1384,6 +1401,20 @@ end
 
 -- 效果表指纹：只跟 prefab 名字集合有关(改数值不影响映射，所以不参与)
 config.effects_signature = HashCode(table.concat(short_name_prefabs, ","))
+
+-- 控制开关按世界取档位：只有水面行走(TreadWater)分世界
+-- 地表 关闭(1)/踏水(2)/滑行(3)；洞穴 关闭(1)/开启(2，虚空行走)
+-- 面板、快捷键、服务端校验统一走这里，避免三处各写一份
+function config.GetControlOptions(key, is_cave)
+    local cfg = STRINGS and STRINGS.DEVOURER_CONTROLS and STRINGS.DEVOURER_CONTROLS[key]
+    if cfg == nil then
+        return {}
+    end
+    if is_cave and cfg.cave_options ~= nil then
+        return cfg.cave_options
+    end
+    return cfg.options or {}
+end
 
 -- 存档里的旧 prefab 名 → 现名(改 key 时往这里加一条，避免老存档丢进度)
 config.legacy_prefab_names = {

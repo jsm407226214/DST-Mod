@@ -166,8 +166,9 @@ function Devourer:ChangeControlSwitch(key, value)
         result.success = result.reason == nil and true or false
         result.value = self.control_switch[key]  -- 返回实际应用的状态(未解锁时会被 ChangeSanityStatus 拒绝)
     elseif key == "TreadWater" then
-        result.reason = self:_HandleTreadWater(value) -- 开关踏水
+        result.reason = self:_HandleTreadWater(value) -- 水面行走：关闭/踏水/滑行(洞穴 关闭/开启)
         result.success = result.reason == nil and true or false
+        result.value = self.control_switch[key]   -- 服务端可能把踏水档降级成滑行(3)，回传实际值
     elseif key == "PigSummon" then
         result.reason = self:ChangePigSummon(value)              -- 召唤猪人
         result.success = result.reason == nil and true or false
@@ -315,8 +316,21 @@ function Devourer:GetControlLockReason(key, value)
         if value == 2 and not self:IsSanityStatusAvailable(2) then return lock.NEED_LUNAR end
         if value == 3 and not self:IsSanityStatusAvailable(3) then return lock.NEED_SHADOW_SANITY end
     elseif key == "TreadWater" and value >= 2 then
-        if lv < 3 then return lock.NEED_LV3 end
-        if not has("treadwater") and not has("voidwalk") then return lock.NEED_TREADWATER end
+        if TheWorld:HasTag("cave") then
+            -- 洞穴只有 关闭/开启(虚空行走)，滑行档不存在
+            if value == 3 then return lock.GLIDE_NEED_SURFACE end
+            if lv < 3 then return lock.NEED_LV3 end
+            if not has("voidwalk") then return lock.NEED_TREADWATER end
+        elseif value == 2 then
+            -- 地表选踏水：没解锁踏水或没到3级，只要解锁了滑行就自动按滑行处理
+            local can_tread = lv >= 3 and has("treadwater")
+            if not can_tread and not has("glide") then
+                if lv < 3 then return lock.NEED_LV3 end
+                return lock.NEED_TREADWATER
+            end
+        elseif value == 3 then
+            if not has("glide") then return lock.NEED_GLIDE end
+        end
     elseif key == "PigSummon" and value >= 2 then
         if not self:CheckSuit("pig_guard_suit") then return lock.NEED_PIG_SUIT end
     elseif key == "NightVision" then
@@ -382,8 +396,8 @@ function Devourer:ExecuteControlFunction()
     -- 获取当前值
     local current_value = self.control_switch[current_func_key] or control_config.default or 1
     
-    -- 计算下一个值(循环切换)
-    local options = control_config.options
+    -- 计算下一个值(循环切换)；档位按世界取(水面行走洞穴只有 关闭/开启)
+    local options = add_configs.GetControlOptions(current_func_key, TheWorld:HasTag("cave"))
     if not options or #options == 0 then
         add_utils.debug_print("[Devourer:ExecuteControlFunction] 功能 " .. current_func_key .. " 没有可切换的选项")
         return { success = false, reason = "该功能没有可切换的选项" }
@@ -437,8 +451,10 @@ function Devourer:SetControl(key, value, callback_id, is_hotkey)
         local control_config = STRINGS.DEVOURER_CONTROLS[key]
         if control_config then
             local option_text = ""
-            for _, opt in ipairs(control_config.options or {}) do
-                if opt.value == value then
+            -- 用服务端实际应用后的值取文案(例如地表选踏水但自动降级成滑行，提示的是滑行)
+            local options = add_configs.GetControlOptions(key, TheWorld:HasTag("cave"))
+            for _, opt in ipairs(options) do
+                if opt.value == result.value then
                     option_text = opt.text
                     break
                 end

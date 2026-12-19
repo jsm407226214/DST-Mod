@@ -62,14 +62,21 @@ STRINGS.DEVOURER_CONTROLS = {
         default = 1  -- 默认关闭
     },
 
-    -- 踏水：开关
+    -- 水面行走(踏水/虚空行走/滑行)：单个开关，档位随世界变化
     TreadWater = {
-        name = "踏水能力",
-        hover = "获取：需背包3级；吞噬刺耳三叉戟/羽毛帆布/珍珠的珍珠(或开裂珍珠)各+1点踏水\n" ..
-                "洞穴内改看虚空行走：暗影心房/附身暗影心房/远古钥匙\n" ..
-                "功能：水面行走不再判定溺水\n" ..
-                "代价：饥饿速度变为(12-点数)倍，最低×1，吞得越多越不费肚子",
+        name = "水面行走",
+        hover = "获取：踏水需背包3级，吞噬刺耳三叉戟/羽毛帆布/珍珠的珍珠(或开裂珍珠)各+1点；滑行只需吞噬霜鳍帽(大霜鲨交易)或小精灵帽(冬季盛宴蜡烛礼物)各+1点，背包1级即可\n" ..
+                "地表档位：关闭 / 踏水 / 滑行；没解锁踏水或背包没到3级时，选踏水会直接切到滑行\n" ..
+                "踏水：水面行走不再判定溺水；仅在水面/海冰上时饥饿速度变为(7-点数)倍，最低×1；陆地恢复×1\n" ..
+                "滑行：在水面滑行(官方冰面/水花特效)，停下、做动作、被击退会落水；滑行时饥饿速度变为(7-点数)倍，最低×1\n" ..
+                "洞穴档位：关闭 / 开启(虚空行走)；饥饿速度变为(12-点数)倍，最低×1；洞穴内无法滑行\n" ..
+                "鲨鱼伪装：吞噬任意一顶滑行帽即生效(海鱼/鲨鱼不追)",
         options = {
+            { text = "关闭", value = 1 },
+            { text = "踏水", value = 2 },
+            { text = "滑行", value = 3 }
+        },
+        cave_options = {
             { text = "关闭", value = 1 },
             { text = "开启", value = 2 }
         },
@@ -94,8 +101,8 @@ STRINGS.DEVOURER_CONTROLS = {
                 "集齐更多猪人守护套装解锁上限",
         options = {
             { text = "取消召唤", value = 1 },
-            { text = "猪人(防守反击)", value = 2 },
-            { text = "猪人(主动出击)", value = 3 }
+            { text = "防守反击", value = 2 },
+            { text = "主动出击", value = 3 }
         },
         order = 5,
         default = 1  -- 默认关闭
@@ -435,6 +442,8 @@ STRINGS.DP_DevourerPack = {
         NOT_DEVOURED = "未吞噬",
         EXCEPT_BLOCKED = "互斥：已吞噬 %s",
         PRE_DEVOUR_BLOCKED = "需先吞噬：%s",
+        NIGHTMARE_BLOCKED = "需要3级+月岩或零精神",
+        PIGSKIN_BLOCKED = "需要先吞噬猪鼻铸币",
         UPGRADE_MATERIAL = "升级材料：升至%d级所需",
         SPECIAL_UNLOCK = "特殊解锁：4×9 背包格子",
         MOD_PREFIX = "模组：%s",
@@ -460,6 +469,8 @@ STRINGS.DP_DevourerPack = {
     TREADWATER_ON_CAVE = "虚空行走模式开启！饥饿消耗增加%d%%",
     TREADWATER_OFF_CAVE = "虚空行走模式已关闭",
     NOT_TREADWATER_CAVE = "尚未解锁虚空行走能力",
+    NOT_GLIDE = "尚未解锁滑行能力(需吞噬霜鳍帽或小精灵帽)",
+    NOT_GLIDE_CAVE = "洞穴内无法滑行",
     STEAL_RES = "你偷你妈呢？",
     WAIT_UNLOCK = "装备功能升级后解锁",
     SUIT_TYPE_STACK = "叠加型",
@@ -624,6 +635,9 @@ STRINGS.DP_DevourerPack = {
         rabbitdisguise = "兔子之友",
         treadwater = "踏水",
         voidwalk = "虚空行走",
+        glide = "滑行",
+        scarytooceanprey = "鲨鱼伪装",
+        wintersfeast_scare = "受击恐慌周围生物",
         add_slot_cols = "背包格子行数+%g",
         basereflect = "物理反射伤害+%g",
         planarreflect = "位面反射伤害+%g",
@@ -759,23 +773,47 @@ STRINGS.DP_DevourerPack.AOE_ATTACK = {
 }
 STRINGS.NAMES.DEVOURER_TURRET_ITEM = "吞噬者炮塔"
 STRINGS.NAMES.DEVOURER_TURRET = "吞噬者炮塔"
-STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET_ITEM = "被吞噬者驯服的眼球炮塔，黑得像深渊。\n部署成固定炮塔，锤子敲 5 下拆回；拆下战损 1 天，被打爆战损 3 天。所有范围共用同一个领域半径，地上有边界圈。\n喂独眼巨鹿眼球(+20)/龙鳞(+10)/熊皮(+10)/麋鹿鹅羽毛与邪天翁羽毛(+2)升火力，喂守护者之角/铥矿升装甲(每级 +800 生命与 15% 减伤，封顶 75%)，喂纯粹辉煌/亮茄外壳/火花柜加位面攻击，喂恐惧燃料/绝望石/暗影心房加位面防御。\n喂避雷针/避雷导线中和领域内的落雷并回血，喂石支柱或绝望石支柱(二选一)让领域内不被碎石砸，喂暗影伞挡酸雨。\n喂雪球机/水球缩短灭火冷却，喂浇水壶/独奏乐器/肥料提升自动农活，喂治疗药膏/绷带/蚊子血囊(每个每秒回血+0.1)、重生护符(+0.2)让领域给玩家回血，喂懒人护符/魔光护符(每秒回精神+0.05)、启迪之冠(+0.1)让领域给玩家回精神，喂冰眼结晶器/龙鳞火炉让领域比周围冷/暖10度(冰眼额外让植物不自燃，火炉额外防结冰，两者都有=冷暖抵消)。"
+STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET_ITEM = "被吞噬者驯服的眼球炮塔，黑得像深渊。\n部署成固定炮塔，锤子敲 5 下拆回；拆下战损 1 天，被打爆战损 3 天。所有范围共用同一个领域半径，地上有边界圈。\n喂独眼巨鹿眼球(+20)/龙鳞(+10)/熊皮(+10)/麋鹿鹅羽毛与邪天翁羽毛(+2)升火力，喂守护者之角/铥矿升装甲(每级 +800 生命与 15% 减伤，封顶 75%)，喂纯粹辉煌/亮茄外壳/火花柜加位面攻击，喂恐惧燃料/绝望石/暗影心房加位面防御。\n喂避雷针/避雷导线中和领域内的落雷并回血，喂石支柱或绝望石支柱(二选一)让领域内不被碎石砸，喂暗影伞挡酸雨。\n喂雪球机/水球缩短灭火冷却，喂浇水壶/独奏乐器/肥料提升自动农活，喂治疗药膏/绷带/蚊子血囊(每个每秒回血+0.1)、重生护符(+0.2)让领域给玩家回血，喂懒人护符/魔光护符(每秒回精神+0.05)、启迪之冠(+0.1)让领域给玩家回精神，喂冰眼结晶器/龙鳞火炉让领域比周围冷/暖10度(冰眼额外让植物不自燃，火炉额外防结冰，两者都有=冷暖抵消)。喂食人花种子让领域内不生成食人花与眼球草。"
 STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET = "它的眼睛一直盯着黑暗里的东西。"
 STRINGS.DP_DevourerPack.TURRET_LIMIT = "这个背包已经有一台炮塔了"
 STRINGS.DP_DevourerPack.TURRET_NEED_RESTART = "炮塔还没注册进游戏，请完全重启游戏后再试"
 STRINGS.DP_DevourerPack.TURRET_NO_ROOM = "背包里没有空位放炮塔"
+STRINGS.DP_DevourerPack.LURE_PLANT_BLOCKED = "炮塔领域内不会生成食人花" -- 在炮塔领域内种食人花种子被拒时的气泡
 STRINGS.DP_DevourerPack.TURRET_CREATED = "吞噬者炮塔已纳入背包"
 STRINGS.DP_DevourerPack.TURRET_BROKEN_DEPLOY_TIME = "战损修复中，还需要 %s 才能部署"
 STRINGS.DP_DevourerPack.TURRET_TIME_FMT = "%d分%d秒"
 STRINGS.DP_DevourerPack.TURRET_TIME_FMT_SEC = "%d秒"
 STRINGS.DP_DevourerPack.TURRET_FULL = "炮塔这项强化已经到上限了"
-STRINGS.DP_DevourerPack.TURRET_NO_TURRET = "已吞噬，但背包还没绑定炮塔，没有可强化的对象"
+STRINGS.DP_DevourerPack.TURRET_NEED_TURRET = "（需吞噬眼球炮塔）" -- 没绑炮塔时接在吞噬效果后面的短提示
 STRINGS.DP_DevourerPack.TURRET_UPGRADE = "炮塔强化：%s"
 STRINGS.DP_DevourerPack.TURRET_CRYSTALEYE = "炮塔获得降温领域：范围内的温度被压低"
 STRINGS.DP_DevourerPack.TURRET_HEAT = "炮塔获得升温领域：范围内的温度被抬高"
 STRINGS.DP_DevourerPack.TURRET_RANGE = "炮塔领域范围扩大"
 STRINGS.DP_DevourerPack.TURRET_ORIGINTREE = "炮塔获得时空护持：领域内免疫时空塌陷(来自本源之树)"
 STRINGS.DP_DevourerPack.TURRET_FEED_SEP = "；" -- 一件材料同时给多种炮塔效果时，公告里用它拼接
+-- 吞噬公告里的炮塔“本次增量”(键名见 components/devourer_turret_data.lua 的 GetFeedDeltaText)
+-- 含 %s 的模板用增量数字替换；不含的布尔/能力项直接原样输出
+STRINGS.DP_DevourerPack.TURRET_DELTA = {
+    dmg_bonus = "攻击+%s",
+    hp_bonus = "生命+%s",
+    absorb_bonus = "减伤+%s%%",
+    planar_atk = "位面攻击+%s",
+    planar_def = "位面防御+%s",
+    rod_lv = "避雷+%s级",
+    firefight_lv = "灭火+%s级",
+    farm_lv = "农活+%s级",
+    hp_regen = "每秒回血+%s",
+    san_regen = "每秒回精神+%s",
+    has_heat = "升温领域",
+    lure_guard = "防食人花",
+    ice_lv = "防结冰",
+    acid_lv = "防雨罩",
+    smog_guard = "防烟",
+    quake_lv = "防陷坑",
+    cavequake_lv = "防震",
+    bigquake_lv = "抗震",
+    meteor_lv = "防流星",
+}
 -- 面板详情用的"炮塔用途"说明(键名见 configs/add_configs.lua 的 turret_panel_effects)
 STRINGS.DP_DevourerPack.TURRET_EFFECT_SELF = "炮塔：可部署"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_EYEBALL = "炮塔：攻击力+20"
@@ -796,6 +834,7 @@ STRINGS.DP_DevourerPack.TURRET_EFFECT_QUAKE = "炮塔：地表蚁狮陷坑不生
 STRINGS.DP_DevourerPack.TURRET_EFFECT_CAVEQUAKE = "炮塔：地下小地震碎石不落入领域"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_BIGQUAKE = "炮塔：地下大地震落石不落入领域(含小地震)"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_METEOR = "炮塔：可防流星雨"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_LURE = "炮塔：领域内不生成食人花与眼球草"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_ORIGINTREE = "炮塔：领域内免疫时空塌陷(需能力勋章)"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_ACID = "炮塔：防雨、防酸雨，青蛙雨不落入领域"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_FARM = "炮塔：农活等级+1"
@@ -808,7 +847,8 @@ STRINGS.DP_DevourerPack.TURRET_EFFECT_PEARL = "炮塔：每秒回血+0.05、回�
 
 -- 只有装了「永不妥协」才显示的炮塔附加说明(沙尘暴那条是官方天气，始终显示)
 STRINGS.DP_DevourerPack.TURRET_EFFECT_ROD_UM = "炮塔：避雷 2 级时，领域内不生成雷暴闪电团"
-STRINGS.DP_DevourerPack.TURRET_EFFECT_HEAT_UM = "炮塔：领域比周围暖10度/防结冰，不生成雪堆并免疫暴风雪"
+-- 基础那条(TURRET_EFFECT_HEAT/ROD)已经写了官方效果，这里只补永不妥协独有的部分，避免面板两行重复
+STRINGS.DP_DevourerPack.TURRET_EFFECT_HEAT_UM = "炮塔：不生成雪堆并免疫暴风雪"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_QUAKE_UM = "炮塔：领域内无视沙尘暴"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_SMOG_UM = "炮塔：领域内不允许烟雾存在(烟雾会压低生命上限)"
 -- 吞噬后气泡里的那行数值(键名见 components/devourer_turret_data.lua 的 GetLevelsText)
@@ -831,6 +871,7 @@ STRINGS.DP_DevourerPack.TURRET_L_ICE = "防结冰"
 STRINGS.DP_DevourerPack.TURRET_L_ACID = "防雨罩"
 STRINGS.DP_DevourerPack.TURRET_L_FARM = "农活"
 STRINGS.DP_DevourerPack.TURRET_L_SMOG = "防烟"
+STRINGS.DP_DevourerPack.TURRET_L_LURE = "防食人花"
 STRINGS.DP_DevourerPack.TURRET_L_HPREGEN = "生命光环"
 STRINGS.DP_DevourerPack.TURRET_L_SANREGEN = "精神光环"
 STRINGS.DP_DevourerPack.TURRET_BROKEN_NAME = "吞噬者炮塔·战损恢复中"
@@ -1105,6 +1146,8 @@ STRINGS.DP_DevourerPack.CONTROL_LOCK = {
     NEED_LUNAR = "需要吞噬启迪之冠并集齐5颗天体珠宝",
     NEED_SHADOW_SANITY = "需要吞噬梦魇护符",
     NEED_TREADWATER = "需要先吞噬踏水/虚空行走来源",
+    NEED_GLIDE = "需要先吞噬霜鳍帽或小精灵帽",
+    GLIDE_NEED_SURFACE = "洞穴内无法滑行",
     NEED_PIG_SUIT = "需要集齐猪人守护套装(2件猪皮制品)",
     NEED_LIGHT = "需要先吞噬发光来源(矿工帽/鼹鼠帽等)",
     NEED_NIGHTVISION = "需要夜视套装4件",

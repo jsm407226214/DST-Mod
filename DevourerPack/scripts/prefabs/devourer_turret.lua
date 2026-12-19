@@ -6,6 +6,7 @@ local TurretData = require("components/devourer_turret_data")
 local DomainGuard = require("components/devourer/domain_guard")
 local add_utils = require("utils/add_utils")
 local add_configs = require("configs/add_configs")
+local ModCompatUtil = require("utils/mod_compat") -- 防烟(smog)只对永不妥协的烟雾有意义
 
 local ASSETS =
 {
@@ -381,18 +382,20 @@ local function AttachFirefighting(inst)
     inst._firefight_task = inst:DoPeriodicTask(1, FirefightTick)
 end
 
--- ==================== 温度领域：冰眼偏冷 / 火炉偏暖 / 两者抵消 ====================
--- 这里存的是"相对世界温度的偏置"，不是绝对温度：领域内局部环境温度 = 世界温度 + 偏置。
+-- ==================== 温度领域：冰眼降温 / 火炉升温 / 两者恒温 ====================
+-- cold / heat 存的是"相对世界温度的偏置"，不是绝对温度：领域内局部环境温度 = 世界温度 + 偏置。
 -- 所以缺点跟着季节自然浮现，不会凭空造出一个极端值：
 --   cold -10 → 夏天更凉(世界 80 → 70)、冬天更冷(世界 -20 → -30，容易过冷)
 --   heat +10 → 冬天更暖(世界 -10 → 0，刚好不冻)、夏天更热(世界 80 → 90，容易过热)
---   steady 0 → 冷暖抵消，等于不覆写、回落到世界温度(两个都吞才有的"缺点都不在")
+--   steady → 固定舒适温度 STEADY_TEMP(与季节/世界温度无关)：领域内恒温，不冷不热
+--    (两个都吞才有的"缺点都不在"；注意不是"抵消=世界温度"——冬天世界 -25 时那样仍然过冷)
 -- 世界温度本身在 MIN_TEMPERATURE(-25) ~ MAX_TEMPERATURE(95) 之间按季节/昼夜走，见官方 worldtemperature.lua。
 local FIELD_TEMP_BIAS = {
     cold = -10,   -- 冰眼结晶器：比周围冷 10 度
     heat = 10,    -- 龙鳞火炉：比周围暖 10 度
-    steady = 0,   -- 两者都有：抵消
 }
+-- 恒温档(两者都有)：固定 25℃ 舒适温度(官方 temperatureoverrider 默认值)，覆盖世界温度
+local STEADY_TEMP = 25
 
 local function ApplyField(inst)
     local data = inst.components.devourer_turret_data
@@ -407,16 +410,20 @@ local function ApplyField(inst)
     if not data.broken then
         mode = data:GetFieldMode()
     end
-    -- 偏置为 0(恒温)或压根没有温度材料：直接关掉覆写，
-    -- GetTemperatureAtXZ 会自动回落到 TheWorld.state.temperature。
-    -- 这里必须"关"而不是"设成当前世界温度"——世界温度一直在变，设一次就过期了。
-    if mode == nil or FIELD_TEMP_BIAS[mode] == 0 then
+    -- 没有温度材料(或战损)：关掉覆写，GetTemperatureAtXZ 自动回落到 TheWorld.state.temperature
+    if mode == nil then
         overrider:Disable()
         return
     end
-    local target = TheWorld.state.temperature + FIELD_TEMP_BIAS[mode]
+    local target
+    if mode == "steady" then
+        -- 恒温档：固定舒适温度，不跟世界温度走(冬天世界 -25 时领域内也是 25℃)
+        target = STEADY_TEMP
+    else
+        target = TheWorld.state.temperature + FIELD_TEMP_BIAS[mode]
+    end
     overrider:SetRadius(data:GetFieldRadius())
-    -- DomainTick 每秒都会调这里，但世界温度只在换段/换季时变；
+    -- DomainTick 每秒调这里，但世界温度只在换段/换季时变，恒温档更是常数；
     -- 只有目标值真的变了才写 netvar，避免每秒同步一个没变的 float。
     if inst._field_temp ~= target then
         inst._field_temp = target
@@ -530,7 +537,8 @@ local function DomainTick(inst)
     local quake = data.cavequake_lv > 0
     local meteor = data.meteor_lv > 0
     -- 羽毛扇：领域内不允许烟雾存在(UM 的 smog 会随风飘进来，每隔几秒压一次生命上限)
-    local smog_guard = (data.smog_guard or 0) > 0
+    -- 没装永不妥协时不启用：既省掉每 4 秒一次的全场扫描，也兼容旧存档里残留的 smog_guard
+    local smog_guard = (data.smog_guard or 0) > 0 and ModCompatUtil.HasUncompromising()
     if heal == nil and sanity == nil and not quake and not meteor and not smog_guard then
         ClearDomainMembers(inst)
         return
@@ -1077,6 +1085,8 @@ local function turretfn()
         ApplyDomainFx(inst)
         -- 防结冰：把领域里已经存在的企鹅冰面/迷你冰川清掉(覆盖"先有冰、后有炮塔"和读档顺序)
         DomainGuard.ClearIceInDomain(inst)
+        -- 防食人花：把领域里已有的食人花/眼球草清掉(覆盖"先有花、后有炮塔/领域扩大"和读档顺序)
+        DomainGuard.ClearLureInDomain(inst)
         if inst._domainlv ~= nil then
             inst._domainlv:set(data.range_lv or 0)
         end

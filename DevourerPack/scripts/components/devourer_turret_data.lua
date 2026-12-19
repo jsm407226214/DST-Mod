@@ -1,5 +1,6 @@
 -- 吞噬者炮塔的数据组件(挂在炮塔道具和部署后的炮塔上)
 local add_configs = require("configs/add_configs")
+local ModCompatUtil = require("utils/mod_compat") -- 防烟是永不妥协专属，没装时不显示
 -- 属性只存在这里：背包丢了、换绑、拆回都不会丢数值
 local TurretData = Class(function(self, inst)
     self.inst = inst
@@ -22,6 +23,7 @@ local TurretData = Class(function(self, inst)
     self.has_crystaleye = false   -- 吞噬过冰眼结晶器：领域比周围冷 10 度(植物不自燃)
     self.has_heat = false         -- 吞噬过龙鳞火炉：领域比周围暖 10 度(防结冰/UM 免暴风雪)
     self.has_origintree = false   -- 吞噬过能力勋章本源之树：领域内免疫时空塌陷
+    self.lure_guard = false       -- 吞噬过食人花种子：领域内不生成食人花与眼球草
     self.range_lv = 0             -- 领域扩距层数(0..9，决定统一领域半径)
     self.range_used = nil         -- 已经算过扩距的物品(每种只算一层)
     self.planar_atk = 0           -- 位面攻击(固定点数，0..30)
@@ -52,7 +54,7 @@ local REPAIR_TIME = REPAIR_TIME_HAMMER -- 默认值(旧存档/未指定时)
 -- 数值字段：存档、复制、判空都按这张表走，加模块只要在这里补一个名字
 local SAVE_FIELDS = {
     "dmg_bonus", "hp_bonus", "absorb_bonus", "rod_lv", "firefight_lv", "quake_lv", "cavequake_lv", "bigquake_lv", "meteor_lv", "ice_lv", "acid_lv",
-    "farm_lv", "hp_regen", "san_regen", "has_crystaleye", "has_heat", "has_origintree", "range_lv", "smog_guard",
+    "farm_lv", "hp_regen", "san_regen", "has_crystaleye", "has_heat", "has_origintree", "lure_guard", "range_lv", "smog_guard",
     "planar_atk", "planar_def",
 }
 
@@ -175,6 +177,77 @@ local function LevelParts(fmt, value)
     return string.format(tpl, value)
 end
 
+-- 公告用的数值格式：整数不带小数，小数最多两位并去尾零(0.5 / 0.05 / 1.5)
+local function FormatDeltaNumber(n)
+    n = tonumber(n) or 0
+    if math.abs(n - math.floor(n + 0.5)) < 0.0001 then
+        return string.format("%d", math.floor(n + 0.5))
+    end
+    local s = string.format("%.2f", n)
+    s = string.gsub(s, "0+$", "")
+    s = string.gsub(s, "%.$", "")
+    return s
+end
+
+-- 炮塔材料 adds 的展示顺序(与 pairs 无关，公告串每次顺序稳定)
+local FEED_DELTA_ORDER = {
+    "dmg_bonus", "hp_bonus", "absorb_bonus",
+    "planar_atk", "planar_def",
+    "rod_lv", "firefight_lv", "farm_lv",
+    "hp_regen", "san_regen",
+    "has_heat", "lure_guard", "ice_lv", "acid_lv", "smog_guard",
+    "quake_lv", "cavequake_lv", "bigquake_lv", "meteor_lv",
+}
+
+-- 这次喂食实际新增了什么(吞噬公告只报增量，不报炮塔全量数据)。
+-- times 是本次实际生效的次数(已按 feeds 上限截过)；没有可报增量返回 nil。
+function TurretData:GetFeedDeltaText(prefab, times)
+    local mod = add_configs.turret_modules ~= nil and add_configs.turret_modules[prefab] or nil
+    local adds = mod ~= nil and mod.adds or nil
+    if adds == nil then
+        return nil
+    end
+    local templates = (STRINGS.DP_DevourerPack or {}).TURRET_DELTA or {}
+    local mult = times or 1
+    local parts = {}
+    local used = {}
+    local function add_field(field)
+        if used[field] or adds[field] == nil then
+            return
+        end
+        used[field] = true
+        local tpl = templates[field]
+        if tpl == nil then
+            return
+        end
+        local amount = adds[field]
+        if type(amount) == "boolean" then
+            if amount then
+                table.insert(parts, tpl)
+            end
+        elseif string.find(tpl, "%%s") then
+            local value = amount * mult
+            if field == "absorb_bonus" then
+                value = value * 100
+            end
+            table.insert(parts, string.format(tpl, FormatDeltaNumber(value)))
+        else
+            table.insert(parts, tpl)
+        end
+    end
+    for _, field in ipairs(FEED_DELTA_ORDER) do
+        add_field(field)
+    end
+    -- 以后 adds 新增了字段但没进顺序表时也照样报，不静默丢
+    for field in pairs(adds) do
+        add_field(field)
+    end
+    if #parts == 0 then
+        return nil
+    end
+    return table.concat(parts, "、")
+end
+
 function TurretData:GetLevelsText()
     local parts = {
         LevelParts("TURRET_L_DMG", self:GetDamage()),
@@ -194,7 +267,8 @@ function TurretData:GetLevelsText()
     if self.ice_lv > 0 then table.insert(parts, S.TURRET_L_ICE) end
     if self.acid_lv > 0 then table.insert(parts, S.TURRET_L_ACID) end
     if self.farm_lv > 0 then table.insert(parts, S.TURRET_L_FARM) end
-    if (self.smog_guard or 0) > 0 then table.insert(parts, S.TURRET_L_SMOG) end
+    if (self.smog_guard or 0) > 0 and ModCompatUtil.HasUncompromising() then table.insert(parts, S.TURRET_L_SMOG) end
+    if self.lure_guard then table.insert(parts, S.TURRET_L_LURE) end
     if (self.hp_regen or 0) > 0 then table.insert(parts, S.TURRET_L_HPREGEN) end
     if (self.san_regen or 0) > 0 then table.insert(parts, S.TURRET_L_SANREGEN) end
     local mode = self:GetFieldMode()

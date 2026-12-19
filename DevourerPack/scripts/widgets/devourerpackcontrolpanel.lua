@@ -107,7 +107,7 @@ local DevourerPackControlPanel = Class(Widget, function(self, devourer_pack)
     
     -- 不同页面的每页数量设置
     self.items_per_page_map = {
-        control = 10,  -- 控制面板每页10项
+        control = 21,  -- 控制面板每页21项(3列×7行)
         devour_list = 16  -- 吞噬列表每页16项 4*4
     }
 
@@ -510,8 +510,20 @@ function DevourerPackControlPanel:GetControlLockReason(key, value)
             if not HasEffectField(ue, "zerosanity") then return lock.NEED_SHADOW_SANITY end
         end
     elseif key == "TreadWater" and value >= 2 then
-        if lv < 3 then return lock.NEED_LV3 end
-        if not (HasEffectField(ue, "treadwater") or HasEffectField(ue, "voidwalk")) then return lock.NEED_TREADWATER end
+        if TheWorld:HasTag("cave") then
+            if value == 3 then return lock.GLIDE_NEED_SURFACE end
+            if lv < 3 then return lock.NEED_LV3 end
+            if not HasEffectField(ue, "voidwalk") then return lock.NEED_TREADWATER end
+        elseif value == 2 then
+            -- 地表选踏水：没解锁踏水或没到3级，只要解锁了滑行就能选(服务端会自动按滑行处理)
+            local can_tread = lv >= 3 and HasEffectField(ue, "treadwater")
+            if not can_tread and not HasEffectField(ue, "glide") then
+                if lv < 3 then return lock.NEED_LV3 end
+                return lock.NEED_TREADWATER
+            end
+        elseif value == 3 then
+            if not HasEffectField(ue, "glide") then return lock.NEED_GLIDE end
+        end
     elseif key == "PigSummon" and value >= 2 then
         if CountSuit(ue, "pig_guard_suit") < 2 then return lock.NEED_PIG_SUIT end
     elseif key == "NightVision" then
@@ -575,20 +587,53 @@ end
 
 -- 显示控制页面
 function DevourerPackControlPanel:ShowControlPage()
-    self.buttons_container:SetPosition(-70, 200)
-
     local sorted_keys = self:GetSortedKeys()
-    local col_w = self.w * 0.47
-    local row_h = 42
+    local per_page = self.items_per_page_map.control or 21
+    local max_page = math.max(1, math.ceil(#sorted_keys / per_page))
+    if self.pages.control > max_page then self.pages.control = max_page end
+    if self.pages.control < 1 then self.pages.control = 1 end
+    local page = self.pages.control
+    local start_idx = (page - 1) * per_page + 1
+    local end_idx = math.min(start_idx + per_page - 1, #sorted_keys)
 
-    for i, key in ipairs(sorted_keys) do
+    local cols = 3
+    -- 中文标签/档位短(最长 6 个汉字 / 4 个字)，用大字号把 3 列撑满面板(750×500)；
+    -- 英文标签普遍很长(Equipment Drop Protection 等)，沿用紧凑尺寸，避免列间互相压字
+    local is_cn = STRINGS.NAMES ~= nil and STRINGS.NAMES.DEVOURER_PACK == "吞噬者背包"
+    local col_w, row_h, spinner_h, label_w, spinner_w, spacing, font_size, top_y
+    if is_cn then
+        col_w = 244
+        row_h = 60
+        spinner_h = 54
+        label_w = 90
+        spinner_w = 122
+        spacing = 10
+        font_size = 24
+        top_y = 180
+    else
+        col_w = 216
+        row_h = 42
+        spinner_h = 42
+        label_w = 106
+        spinner_w = 96
+        spacing = 10
+        font_size = 18
+        top_y = 150
+    end
+    -- 7 行时整体垂直居中在面板内：中文 top_y=180 → 首行中心+180、末行中心-180，上下各留 43
+    self.buttons_container:SetPosition(0, top_y)
+
+    for i = start_idx, end_idx do
+        local key = sorted_keys[i]
         local cfg = self.config_data[key]
         if cfg ~= nil then
             -- 未解锁的档位不放进列表(选了也没效果还弹回去)；当前值永远保留，避免显示错位
             local opts = {}
             local lock_notes = {}
             local lock_prefix = ((STRINGS.DP_DevourerPack or {}).CONTROL_LOCK or {}).LOCK_PREFIX or "[Locked] "
-            for _, opt in ipairs(cfg.options) do
+            -- 档位按世界取：水面行走地表 关闭/踏水/滑行，洞穴 关闭/开启
+            local option_list = add_configs.GetControlOptions(key, TheWorld:HasTag("cave"))
+            for _, opt in ipairs(option_list) do
                 local reason = self:GetControlLockReason(key, opt.value)
                 if reason == nil or opt.value == self.current_values[key] then
                     table.insert(opts, { text = opt.text, data = opt.value })
@@ -600,17 +645,18 @@ function DevourerPackControlPanel:ShowControlPage()
             if #lock_notes > 0 then
                 hover = ((hover ~= nil and hover ~= "") and (hover .. "\n") or "") .. table.concat(lock_notes, "\n")
             end
-            local spinner = TEMPLATES.LabelSpinner(cfg.name, opts, col_w * 0.55, col_w * 0.42,
-                row_h, 10, HEADERFONT, 20, 0,
+            local spinner = TEMPLATES.LabelSpinner(cfg.name, opts, label_w, spinner_w,
+                spinner_h, spacing, HEADERFONT, font_size, 0,
                 function(sel, old) self:RequestControl(key, sel, old) end,
                 UICOLOURS.GOLD, hover)
             local tip = (hover ~= nil and hover ~= "") and hover or cfg.name
             if spinner.label then
                 spinner.label:SetHoverText(tip)
             end
-            local col = (i - 1) % 2
-            local row = math.floor((i - 1) / 2)
-            spinner:SetPosition((col - 0.5) * col_w, -row * row_h - 6)
+            local slot = i - start_idx
+            local col = slot % cols
+            local row = math.floor(slot / cols)
+            spinner:SetPosition((col - 1) * col_w, -row * row_h)
             self.buttons_container:AddChild(spinner)
 
             local idx = 1
@@ -624,8 +670,16 @@ function DevourerPackControlPanel:ShowControlPage()
         end
     end
 
-    self.arr_l:Hide()
-    self.arr_r:Hide()
+    if max_page > 1 then
+        self.arr_l:Show()
+        self.arr_r:Show()
+        local page_txt = self.buttons_container:AddChild(Text(HEADERFONT, font_size,
+            string.format("%d/%d", page, max_page), UICOLOURS.GOLD))
+        page_txt:SetPosition(0, -7 * row_h + 8)
+    else
+        self.arr_l:Hide()
+        self.arr_r:Hide()
+    end
 end
 
 function DevourerPackControlPanel:RequestControl(key, value, old_value)
@@ -928,6 +982,43 @@ function DevourerPackControlPanel:GetPreDevourBlocker(item)
         return nil
     end
     return STRINGS.NAMES[string.upper(effect.pre_devour)] or effect.pre_devour
+end
+
+-- 面板格子与 Check 对齐：未吞噬但当前吞不了的物品(前置/互斥/噩梦燃料/猪皮)
+-- 返回 类别, 原因文案；能吞或已吞返回 nil。判定链与 components/devourer.lua 的 Check 一致。
+function DevourerPackControlPanel:GetDevourBlockInfo(item)
+    local effect = item and item.effect
+    if effect == nil or effect.enab then
+        return nil
+    end
+    local blocker = self:GetMutexBlocker(item)
+    if blocker ~= nil then
+        return "except", T("EXCEPT_BLOCKED", blocker)
+    end
+    local pre_blocker = self:GetPreDevourBlocker(item)
+    if pre_blocker ~= nil then
+        return "pre", T("PRE_DEVOUR_BLOCKED", pre_blocker)
+    end
+    local effects = self.upgrade_effects or {}
+    if item.key == "nightmarefuel" then
+        local level = self:GetPackLevel()
+        local hat = effects.alterguardianhat
+        local seed = effects.lunar_seed
+        local lunar_open = level >= 3
+            and hat ~= nil and hat.enab == true
+            and seed ~= nil and seed.enab == true and (seed.cur or 0) >= 5
+        local purple = effects.purpleamulet
+        local zero_open = purple ~= nil and purple.enab == true
+        if not lunar_open and not zero_open then
+            return "special", T("NIGHTMARE_BLOCKED")
+        end
+    elseif item.key == "pigskin" then
+        local coin = effects.pig_coin
+        if coin == nil or coin.enab ~= true then
+            return "special", T("PIGSKIN_BLOCKED")
+        end
+    end
+    return nil
 end
 
 -- 原版风格的悬浮提示(与点击弹窗并存)
@@ -1422,7 +1513,8 @@ function DevourerPackControlPanel:ItemMatchesFilter(item)
     elseif filter == "devoured" then
         return item.effect.enab == true
     elseif filter == "not_devoured" then
-        return item.effect.enab ~= true
+        -- 互斥件被另一边锁死就永远吞不了，不该再算进“未吞噬”
+        return item.effect.enab ~= true and self:GetDevourBlockInfo(item) ~= "except"
     elseif filter == "role" then
         return item.effect.role ~= nil
     elseif filter == "food" then
@@ -1851,14 +1943,30 @@ function DevourerPackControlPanel:BuildDevourGrid(parent)
         cell.icon:SetPosition(0, 2)
         cell.icon:SetClickable(false)
 
-        -- 多件物品显示 cur/max；单件不再显示数量
+        -- 多件物品显示 cur/max；单件不显示数量，改用右下角绿点角标表示已吞噬
         cell.count = cell:AddChild(Text(HEADERFONT, 13, "", { 0.86, 0.83, 0.76, 1 }))
         cell.count:SetHAlign(ANCHOR_RIGHT)
         cell.count:SetPosition(23, -21)
         cell.count:SetClickable(false)
         cell.count:Hide()
 
+        -- 已吞噬角标(仅 max ≤ 1 的物品)：图标右下角绿色对勾
+        -- 用一张 32×32 贴图(柔和绿勾 + 深色衬底 + 抗锯齿)，单个 Image 控件，不再用横条拼接
+        cell.done_check = cell:AddChild(Image("images/done_check.xml", "done_check.tex"))
+        cell.done_check:ScaleToSize(16, 16)
+        cell.done_check:SetPosition(11, -9)
+        cell.done_check:SetClickable(false)
+        cell.done_check:Hide()
+
         return cell
+    end
+
+    local function SetDoneBadge(cell, visible)
+        if visible then
+            cell.done_check:Show()
+        else
+            cell.done_check:Hide()
+        end
     end
 
     local function ApplyItem(_, cell, data)
@@ -1892,7 +2000,15 @@ function DevourerPackControlPanel:BuildDevourGrid(parent)
         end
 
         local cur, max = self:GetItemCount(data)
+        -- 当前吞不了的物品(前置/互斥/特殊条件)压暗图标，不再看起来像“可以吞噬”
+        local blocked = self:GetDevourBlockInfo(data) ~= nil
+        if blocked then
+            cell.icon:SetTint(0.38, 0.36, 0.36, 0.75)
+        else
+            cell.icon:SetTint(1, 1, 1, 1)
+        end
         if max > 1 then
+            SetDoneBadge(cell, false)
             cell.count:Show()
             cell.count:SetString(string.format("%d/%d", cur, max))
             if cur <= 0 then
@@ -1902,8 +2018,17 @@ function DevourerPackControlPanel:BuildDevourGrid(parent)
             else
                 cell.count:SetColour(0.55, 1, 0.55, 1)
             end
+            if blocked then
+                cell.count:SetColour(0.52, 0.48, 0.44, 1)
+            end
         else
             cell.count:Hide()
+            -- 无 max / max=1 的物品只能吞一次：已吞噬才显示右下角绿色对勾角标
+            if data.effect.enab == true and not blocked then
+                SetDoneBadge(cell, true)
+            else
+                SetDoneBadge(cell, false)
+            end
         end
 
         -- 悬浮框暂时关闭(见 SHOW_ITEM_HOVER_TIP 注释)：格子复用时也要清掉上一次的提示
@@ -2023,15 +2148,17 @@ function DevourerPackControlPanel:ShowDevourItemPopup(item)
     local devoured = item.effect.enab or (max > 1 and cur >= max)
     local blocker = self:GetMutexBlocker(item)
     local pre_blocker = blocker == nil and self:GetPreDevourBlocker(item) or nil
+    local block_kind, block_text = self:GetDevourBlockInfo(item)
     local state_text = popup:AddChild(Text(HEADERFONT, 18,
         devoured and T("DEVOURED")
             or (blocker and T("EXCEPT_BLOCKED", blocker)
-                or (pre_blocker and T("PRE_DEVOUR_BLOCKED", pre_blocker) or T("NOT_DEVOURED"))),
+                or (pre_blocker and T("PRE_DEVOUR_BLOCKED", pre_blocker)
+                    or block_text or T("NOT_DEVOURED"))),
         { 0.95, 0.9, 0.8, 1 }))
     state_text:SetHAlign(ANCHOR_LEFT)
     state_text:SetRegionSize(260, 22)
     state_text:SetPosition(25, 68)
-    if not devoured and (blocker ~= nil or pre_blocker ~= nil) then
+    if not devoured and block_kind ~= nil then
         state_text:SetColour(0.72, 0.62, 0.85, 1)
     end
 
