@@ -41,7 +41,7 @@ local DROP_MODE_NAMES = {
     [2] = "开启（立刻合堆）",
 }
 local SCAN_DIST = 16 -- 合堆搜索半径（世界距离单位，1 地皮=4 单位；默认 4 地皮，可由 dcl_stack_radius 覆盖）
-local SCAN_INTERVAL = 10 -- 玩家周围周期扫描间隔（秒）
+local SCAN_INTERVAL = 30 -- 玩家周围周期扫描间隔（秒）
 local DEBUG_LOG = false
 local CLASS_HOOKED = false
 local STACKABLE_HOOKED = false
