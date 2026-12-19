@@ -7,7 +7,7 @@
 | 目录 | 模组 | 版本 | 简介 |
 |---|---|---|---|
 | `DevourerPack/` | 吞噬者背包 / Devourer Pack | 2.1.5 | 吞噬物品解锁能力与套装、升格背包格子，自带控制面板、炮塔系统与皮肤外观 |
-| `DevourerCleaner/` | 吞噬清理 / Devourer Cleaner | 1.0.6 | 定期清理远离玩家的地面散落物，可选自动堆叠，缓解卡顿 |
+| `DevourerCleaner/` | 吞噬清理 / Devourer Cleaner | 1.0.7 | 定期清理远离玩家的地面散落物，可选自动堆叠，缓解卡顿 |
 
 ## 目录说明
 

@@ -8,7 +8,7 @@
 
 name = "吞噬清理"
 author = "江湖书生敏而好学"
-version = "1.0.6"
+version = "1.0.7"
 description = ([[
 [版本: %s]
 定期清理远离玩家的地面散落物，可选自动堆叠，缓解卡顿。
@@ -101,16 +101,16 @@ configuration_options = {
     {
         name = "dcl_stack",
         label = "自动堆叠",
-        hover = "自动合并地面同类可堆叠物品，减少实体数。默认关闭。",
+        hover = "自动合并玩家周围地面同类可堆叠物品，减少实体数。默认关闭。",
         options = switch(false, "开启自动堆叠", "关闭自动堆叠（默认）"), default = false,
     },
     {
         name = "dcl_stack_player_drop",
         label = "堆叠玩家丢弃物",
-        hover = "开：保护10秒或立刻合堆；关：永不自动合堆。默认关。",
+        hover = "开：保护10秒后合堆或立刻合堆；关：永不自动合堆。默认关。",
         options = {
             { description = "关闭（永不自动合堆）", data = 0, hover = "玩家丢弃物永不自动合堆（默认）" },
-            { description = "开启（10秒保护后合堆）", data = 1, hover = "丢出后保护10秒，之后允许合堆" },
+            { description = "开启（10秒保护后合堆）", data = 1, hover = "丢出后保护10秒，到期立刻尝试合堆" },
             { description = "开启（立刻合堆）", data = 2, hover = "丢出后立即就近合堆，无保护期" },
         },
         default = 0,

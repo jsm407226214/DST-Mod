@@ -6,7 +6,7 @@
   2) FlingItem hook：掉落物 0.4 秒后就近合堆；
   3) 玩家丢弃物三态处理（dcl_stack_player_drop）：
        0 = 关闭：玩家丢弃物永不参与任何自动合堆（默认）
-       1 = 开启：丢弃后保护 10 秒，之后允许合堆（等下次 30 秒扫描或掉落触发）
+       1 = 开启：丢弃后保护 10 秒，10 秒到期立即就地尝试合堆（另有周期扫描兜底）
        2 = 开启：丢弃后立刻就近合堆（无保护期）
      注意：原版部分物品（犬牙、腐烂食物、怪物肉、藤壶、万圣糖果、冬季盛宴料理、
      针刺等）自带 selfstacker 组件，落地会自动和 20 格内同类合并。模式 0/1 会
@@ -27,12 +27,11 @@
 挂载时机不依赖 AddPlayerPostInit 单次调用：Install / 周期扫描 / 掉落触发时
 都会反复对在线玩家补齐，避免玩家创建时序导致的漏挂。
 
-调试日志（配置项 dcl_debug_log 开启时生效，前缀 [吞噬清理·调试]）：
-  - 丢弃打标来源（类钩子/实例包裹/事件）、模式与时间；
-  - 每次周期扫描触发（在线玩家数）与找到的可拾取物数量；
-  - 保护期内被跳过的丢弃物（剩余秒数）；
-  - 原版 SelfStacker / CanStackWith 被拦截的记录；
-  - 每次合并的目标、数量、触发来源；合并被拒绝的原因；任务/扫描异常。
+诊断日志：
+  - 前缀 [吞噬清理·堆叠]：每次安装、以及进世界后前 3 次有效扫描无条件打印
+    （即使调试日志关闭）；安装/扫描异常也会无条件打印一行；
+  - 配置项 dcl_debug_log 开启时（前缀 [吞噬清理·调试]）：完整输出丢弃打标来源、
+    每轮扫描、保护跳过、原版合堆拦截、每次合堆成功/未完成明细。
 ]]
 
 local Stacker = {}
@@ -45,7 +44,8 @@ local DROP_MODE_NAMES = {
     [2] = "开启（立刻合堆）",
 }
 local SCAN_DIST = 4.5 -- 合堆搜索半径（格）
-local SCAN_INTERVAL = 30 -- 玩家周围周期扫描间隔（秒）
+local SCAN_INTERVAL = 10 -- 玩家周围周期扫描间隔（秒）
+local DIAG_LEFT = 3 -- 无条件诊断日志剩余轮数（进世界后前几次有效扫描）
 local DEBUG_LOG = false
 local CLASS_HOOKED = false
 local STACKABLE_HOOKED = false
@@ -56,11 +56,24 @@ local NO_STACK = {
     poop = true,
 }
 
-local DoStackAround -- 前向声明：MarkPlayerDrop（模式2）与 Install 都会用
+local DoStackAround -- 前向声明：MarkPlayerDrop（模式2/1）与 Install 都会用
 
 local function DPrint(fmt, ...)
     if DEBUG_LOG then
         _G.print("[吞噬清理·调试] " .. _G.string.format(fmt, ...))
+    end
+end
+
+-- 无条件诊断（只在安装和进世界后前几次扫描输出，不依赖调试开关）
+local function Diag(fmt, ...)
+    _G.print("[吞噬清理·堆叠] " .. _G.string.format(fmt, ...))
+end
+
+local function VPrint(diag, fmt, ...)
+    if DEBUG_LOG then
+        DPrint(fmt, ...)
+    elseif diag then
+        Diag(fmt, ...)
     end
 end
 
@@ -122,9 +135,19 @@ local function MarkPlayerDrop(item, source)
         if item.dcl_no_stack or prevAt == nil or (now - prevAt) > 0.5 then
             item.dcl_stack_dropped_at = now
             item.dcl_no_stack = nil
+            -- 10 秒保护到期后立刻就地尝试一次合堆（不必等下一次周期扫描）
+            if DoStackAround ~= nil then
+                item:DoTaskInTime(STACK_PLAYER_DROP_SECONDS + 0.05, function(inst)
+                    _G.pcall(function()
+                        if inst ~= nil and inst:IsValid() then
+                            DoStackAround(inst, "10秒保护到期")
+                        end
+                    end)
+                end)
+            end
         end
         if shouldLog then
-            DPrint("玩家丢弃[%s]：%s (GUID %s) -> 10秒保护，起始保护 t=%.2f",
+            DPrint("玩家丢弃[%s]：%s (GUID %s) -> 10秒保护，到期后自动尝试合堆，t=%.2f",
                 tostring(source), tostring(item.prefab), GUIDOf(item), now)
         end
     else -- mode 2：立刻合堆
@@ -229,7 +252,7 @@ local function InstallInventoryClassHook()
         return _G.require("components/inventory")
     end)
     if not ok or Inventory == nil or Inventory.DropItem == nil then
-        DPrint("Inventory 类级钩子安装失败：%s", tostring(Inventory))
+        Diag("Inventory 类级钩子安装失败：%s", tostring(Inventory))
         return
     end
     CLASS_HOOKED = true
@@ -288,7 +311,7 @@ local function InstallStackableHooks()
             end
             DPrint("Stackable.CanStackWith 钩子已安装（拦截原版对受保护丢弃物的合并）")
         else
-            DPrint("Stackable.CanStackWith 钩子安装失败：%s", tostring(Stackable))
+            Diag("Stackable.CanStackWith 钩子安装失败：%s", tostring(Stackable))
         end
     end
 
@@ -313,7 +336,7 @@ local function InstallStackableHooks()
             end
             DPrint("SelfStacker.CanSelfStack 钩子已安装")
         else
-            DPrint("SelfStacker.CanSelfStack 钩子安装失败：%s", tostring(SelfStacker))
+            Diag("SelfStacker.CanSelfStack 钩子安装失败：%s", tostring(SelfStacker))
         end
     end
 end
@@ -324,7 +347,8 @@ local function CanStackReason(inst, now)
     if inst == nil or not inst:IsValid() then
         return false, "invalid"
     end
-    if NO_STACK[inst.prefab or ""] then
+    local prefab = inst.prefab or ""
+    if NO_STACK[prefab] then
         return false, "no_stack_list"
     end
     local inv = inst.components.inventoryitem
@@ -410,10 +434,12 @@ local function NearestPlayerPos(x, z)
 end
 
 -- 在 (x, z) 周围扫描并合堆；目标堆优先选离 (preferX, preferZ)（玩家）最近的一件
-local function StackAroundPoint(x, y, z, preferX, preferZ, trigger)
+-- 注意：FindEntities 的 musttags 传 nil，仅用 Lua 侧组件判定（components.inventoryitem +
+-- components.stackable），避免依赖引擎下划线标签；附近 4.5 格实体数量很小，开销可忽略。
+local function StackAroundPoint(x, y, z, preferX, preferZ, trigger, diag)
     local now = _G.GetTime()
     local ents = _G.TheSim:FindEntities(x, y, z, SCAN_DIST,
-        { "_inventoryitem" }, { "INLIMBO", "NOCLICK", "catchable", "fire" })
+        nil, { "INLIMBO", "NOCLICK", "catchable", "fire" })
 
     -- 按 prefab|skin|lockerid 分组（一次扫描分组，避免同一堆被反复处理）
     local groups = {}
@@ -439,22 +465,25 @@ local function StackAroundPoint(x, y, z, preferX, preferZ, trigger)
             skipped[tag] = (skipped[tag] or 0) + 1
             if reason == "drop_no_stack"
                 or _G.string.sub(reason, 1, 12) == "drop_protect" then
-                DPrint("%s：跳过 %s(GUID %s)：%s", tostring(trigger), tostring(inst.prefab),
-                    GUIDOf(inst), reason)
+                VPrint(diag, "%s：跳过 %s(GUID %s)：%s", tostring(trigger),
+                    tostring(inst.prefab), GUIDOf(inst), reason)
             end
         end
     end
 
-    if DEBUG_LOG then
+    local skipText = ""
+    do
         local parts = {}
         for tag, n in pairs(skipped) do
             parts[#parts + 1] = tag .. "=" .. tostring(n)
         end
         _G.table.sort(parts)
-        DPrint("%s扫描(%.1f, %.1f)：可拾取物 %d 件，可参与 %d 件，分组 %d 个%s",
-            tostring(trigger), x, z, #ents, okCount, #order,
-            #parts > 0 and ("；排除：" .. _G.table.concat(parts, ", ")) or "")
+        if #parts > 0 then
+            skipText = "；排除：" .. _G.table.concat(parts, ", ")
+        end
     end
+    VPrint(diag, "%s扫描(%.1f, %.1f)：候选实体 %d 件，可参与 %d 件，分组 %d 个%s",
+        tostring(trigger), x, z, #ents, okCount, #order, skipText)
 
     for _, group in ipairs(order) do
         if #group > 1 then
@@ -487,11 +516,11 @@ local function StackAroundPoint(x, y, z, preferX, preferZ, trigger)
                         targetSt:Put(inst)
                         local targetAfter = target:IsValid() and targetSt:StackSize() or -1
                         if inst:IsValid() then
-                            DPrint("%s：合堆未完成 %s(源 %d -> 剩 %d)，目标 %d -> %d（被 CanStackWith 拒绝或已满）",
+                            VPrint(diag, "%s：合堆未完成 %s(源 %d -> 剩 %d)，目标 %d -> %d（被 CanStackWith 拒绝或已满）",
                                 tostring(trigger), tostring(prefab), srcBefore,
                                 srcSt:StackSize(), targetBefore, targetAfter)
                         else
-                            DPrint("%s：合堆成功 %s 源%d件(GUID %s) -> 目标 %d -> %d",
+                            VPrint(diag, "%s：合堆成功 %s 源%d件(GUID %s) -> 目标 %d -> %d",
                                 tostring(trigger), tostring(prefab), srcBefore, srcGUID,
                                 targetBefore, targetAfter)
                         end
@@ -507,13 +536,21 @@ DoStackAround = function(inst, trigger)
         if inst == nil or not inst:IsValid() then
             return
         end
+        -- 已不在场景中（被拾取/装入容器/INLIMBO）就不扫，防止按 (0,0,0) 误扫
+        local inv = inst.components ~= nil and inst.components.inventoryitem or nil
+        if inst:HasTag("INLIMBO") or (inv ~= nil and (inv.owner ~= nil or inv:IsHeld())) then
+            return
+        end
         local x, y, z = inst.Transform:GetWorldPosition()
         if x == nil or z == nil then
             return
         end
         local px, pz = NearestPlayerPos(x, z)
-        StackAroundPoint(x, y, z, px or x, pz or z, trigger or "掉落触发")
+        StackAroundPoint(x, y, z, px or x, pz or z, trigger or "掉落触发", false)
     end)
+    if not ok then
+        Diag("%s出错", tostring(trigger))
+    end
     return ok
 end
 
@@ -525,14 +562,20 @@ function Stacker.ScanPlayers()
     -- 每轮都补齐一次玩家丢弃接管（玩家可能在任意时刻加入，或被其它模组替换外层）
     Stacker.EnsureAllPlayers()
     local players = _G.AllPlayers or {}
-    DPrint("周期扫描开始：t=%.1f，在线玩家 %d 名", _G.GetTime(), #players)
+    local diag = false
+    if #players > 0 and DIAG_LEFT > 0 then
+        diag = true
+        DIAG_LEFT = DIAG_LEFT - 1
+    end
+    VPrint(diag, "周期扫描开始：t=%.1f，在线玩家 %d 名", _G.GetTime(), #players)
     for _, player in ipairs(players) do
         if player ~= nil and player:IsValid() then
             local x, y, z = player.Transform:GetWorldPosition()
             if x ~= nil and z ~= nil then
-                local ok, err = _G.pcall(StackAroundPoint, x, y, z, x, z, "周期扫描(30s)")
+                local ok, err = _G.pcall(StackAroundPoint, x, y, z, x, z,
+                    _G.string.format("周期扫描(%ds)", SCAN_INTERVAL), diag)
                 if not ok then
-                    DPrint("周期扫描出错：%s", tostring(err))
+                    Diag("周期扫描出错：%s", tostring(err))
                 end
             end
         end
@@ -560,31 +603,24 @@ function Stacker.Install(opts)
         return
     end
     installed = true
+    DIAG_LEFT = 3
     STACK_PLAYER_DROP_MODE = NormalizeDropMode(opts ~= nil and opts.stackPlayerDrop or 0)
     DEBUG_LOG = opts ~= nil and opts.debug == true or false
 
     -- 1) 玩家丢弃识别与拦截：类级钩子 + 原版自动合堆钩子 + 立即接管在线玩家 + 延迟补挂
-    local okClass, errClass = _G.pcall(InstallInventoryClassHook)
-    local okStack, errStack = _G.pcall(InstallStackableHooks)
-    local okPlayers, errPlayers = _G.pcall(Stacker.EnsureAllPlayers)
+    local okClass = _G.pcall(InstallInventoryClassHook)
+    local okStack = _G.pcall(InstallStackableHooks)
+    local okPlayers = _G.pcall(Stacker.EnsureAllPlayers)
+    local okTasks = true
     if _G.TheWorld ~= nil then
-        _G.TheWorld:DoTaskInTime(1, function()
-            _G.pcall(Stacker.EnsureAllPlayers)
+        okTasks = _G.pcall(function()
+            _G.TheWorld:DoTaskInTime(1, function()
+                _G.pcall(Stacker.EnsureAllPlayers)
+            end)
+            _G.TheWorld:DoTaskInTime(5, function()
+                _G.pcall(Stacker.EnsureAllPlayers)
+            end)
         end)
-        _G.TheWorld:DoTaskInTime(5, function()
-            _G.pcall(Stacker.EnsureAllPlayers)
-        end)
-    end
-    DPrint("玩家丢弃识别安装：类钩子=%s 原版合堆拦截钩子=%s 在线接管=%s",
-        tostring(okClass), tostring(okStack), tostring(okPlayers))
-    if not okClass then
-        DPrint("类级钩子错误：%s", tostring(errClass))
-    end
-    if not okStack then
-        DPrint("原版合堆拦截钩子错误：%s", tostring(errStack))
-    end
-    if not okPlayers then
-        DPrint("在线接管错误：%s", tostring(errPlayers))
     end
 
     -- 2) FlingItem hook：官方当前签名为 (loot, pt)，第3参 bouncedcb 兼容旧版透传
@@ -614,7 +650,7 @@ function Stacker.Install(opts)
         end
     end)
     if not okFling then
-        DPrint("FlingItem hook 安装错误：%s", tostring(errFling))
+        Diag("FlingItem hook 安装错误：%s", tostring(errFling))
     end
 
     -- 3) 周期扫描：只扫玩家周围（替代全图 Ents 遍历），兜底合堆
@@ -622,19 +658,19 @@ function Stacker.Install(opts)
         Stacker.scanTask = _G.TheWorld:DoPeriodicTask(SCAN_INTERVAL, function()
             local ok, err = _G.pcall(Stacker.ScanPlayers)
             if not ok then
-                DPrint("周期扫描任务出错：%s", tostring(err))
+                Diag("周期扫描任务出错：%s", tostring(err))
             end
         end)
     end)
-    if okScan then
-        DPrint("周期扫描任务已注册：每 %d 秒一次", SCAN_INTERVAL)
-    else
-        DPrint("周期扫描任务安装错误：%s", tostring(errScan))
-    end
 
-    DPrint("自动堆叠已安装：玩家丢弃物=%s，扫描半径=%.1f 格，周期=%d 秒",
+    -- 安装摘要（无条件一行，便于排查；详细日志由 dcl_debug_log 控制）
+    Diag("已安装：玩家丢弃物=%s 调试日志=%s 扫描半径=%.1f格 周期=%d秒 类钩子=%s 原版拦截=%s 在线接管=%s 延迟补齐=%s 扫描任务=%s%s",
         DROP_MODE_NAMES[STACK_PLAYER_DROP_MODE] or tostring(STACK_PLAYER_DROP_MODE),
-        SCAN_DIST, SCAN_INTERVAL)
+        DEBUG_LOG and "开" or "关", SCAN_DIST, SCAN_INTERVAL,
+        okClass and "成功" or "失败", okStack and "成功" or "失败",
+        okPlayers and "成功" or "失败", okTasks and "成功" or "失败",
+        okScan and "已注册" or "注册失败",
+        okScan and "" or ("（" .. tostring(errScan) .. "）"))
 end
 
 -- 卸载（世界重载时由 modmain 调用，只撤销自己的 task 与监听）
