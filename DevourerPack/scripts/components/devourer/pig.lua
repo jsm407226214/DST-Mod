@@ -434,7 +434,8 @@ function Devourer:StartPigHealthRegen()
     end
     self.pig_state.health_regen_task = self.inst:DoPeriodicTask(60, function()
         if not self.pig_state.health then return end
-        local regen_amount = self.pig_state.max_health * 0.05
+        -- 吞噬了猪屋：召回后回血翻倍
+        local regen_amount = self.pig_state.max_health * 0.05 * ((self.stats and self.stats.pighouse_regen) and 2 or 1)
         self.pig_state.health = math.min(self.pig_state.health + regen_amount, self.pig_state.max_health)
         if self.pig_state.health >= self.pig_state.max_health then
             self:CancelPigHealthRegen()

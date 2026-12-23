@@ -515,9 +515,9 @@ function DevourerPackControlPanel:GetControlLockReason(key, value)
             if lv < 3 then return lock.NEED_LV3 end
             if not HasEffectField(ue, "voidwalk") then return lock.NEED_TREADWATER end
         elseif value == 2 then
-            -- 地表选踏水：没解锁踏水或没到3级，只要解锁了滑行就能选(服务端会自动按滑行处理)
-            local can_tread = lv >= 3 and HasEffectField(ue, "treadwater")
-            if not can_tread and not HasEffectField(ue, "glide") then
+            -- 地表选踏水必须满足 3 级+踏水来源；不再放行"降级成滑行"的伪档位
+            -- (否则面板会在 关闭(1) 与 滑行(3) 中间卡一个点了必被弹回的"踏水(2)"，关不掉)
+            if not (lv >= 3 and HasEffectField(ue, "treadwater")) then
                 if lv < 3 then return lock.NEED_LV3 end
                 return lock.NEED_TREADWATER
             end
@@ -629,21 +629,27 @@ function DevourerPackControlPanel:ShowControlPage()
         if cfg ~= nil then
             -- 未解锁的档位不放进列表(选了也没效果还弹回去)；当前值永远保留，避免显示错位
             local opts = {}
-            local lock_notes = {}
+            local locked_notes = {}
+            local available_count = 0
             local lock_prefix = ((STRINGS.DP_DevourerPack or {}).CONTROL_LOCK or {}).LOCK_PREFIX or "[Locked] "
             -- 档位按世界取：水面行走地表 关闭/踏水/滑行，洞穴 关闭/开启
             local option_list = add_configs.GetControlOptions(key, TheWorld:HasTag("cave"))
             for _, opt in ipairs(option_list) do
                 local reason = self:GetControlLockReason(key, opt.value)
-                if reason == nil or opt.value == self.current_values[key] then
+                if reason == nil then
+                    available_count = available_count + 1
+                    table.insert(opts, { text = opt.text, data = opt.value })
+                elseif opt.value == self.current_values[key] then
                     table.insert(opts, { text = opt.text, data = opt.value })
                 else
-                    table.insert(lock_notes, string.format("%s%s：%s", lock_prefix, opt.text, reason))
+                    table.insert(locked_notes, string.format("%s%s：%s", lock_prefix, opt.text, reason))
                 end
             end
+            -- 所有开关统一：只在「默认档(关闭/自动等) + 已解锁档位」之间循环；
+            -- 全部未解锁(只有默认档可用)时才在悬浮提示里列出解锁条件
             local hover = cfg.hover
-            if #lock_notes > 0 then
-                hover = ((hover ~= nil and hover ~= "") and (hover .. "\n") or "") .. table.concat(lock_notes, "\n")
+            if #locked_notes > 0 and available_count <= 1 then
+                hover = ((hover ~= nil and hover ~= "") and (hover .. "\n") or "") .. table.concat(locked_notes, "\n")
             end
             local spinner = TEMPLATES.LabelSpinner(cfg.name, opts, label_w, spinner_w,
                 spinner_h, spacing, HEADERFONT, font_size, 0,
@@ -1117,6 +1123,17 @@ local function GetEffectLevelSuffix(effect_key, pack_level)
     return (required_lv == 2 and msg.UP_LV2_UNLOCK or msg.UP_LV3_UNLOCK) or ""
 end
 
+-- 背包当前是否已吞噬过眼球炮塔(绑定了炮塔)
+function DevourerPackControlPanel:HasBoundTurret()
+    local ue = self.upgrade_effects
+    if ue == nil and self.devourer_pack ~= nil and self.devourer_pack.replica ~= nil then
+        local replica = self.devourer_pack.replica.devourer
+        ue = replica ~= nil and replica.upgrade_effects or nil
+    end
+    local turret = ue ~= nil and ue.eyeturret_item or nil
+    return turret ~= nil and turret.enab == true
+end
+
 -- 单件物品的效果说明(弹窗用，每行一条，不使用 \n 拼接)
 function DevourerPackControlPanel:GetItemEffectLines(item, pack_level)
     local effect = item.effect
@@ -1126,6 +1143,7 @@ function DevourerPackControlPanel:GetItemEffectLines(item, pack_level)
     -- 注意：pairs 是无序遍历，config 里写的顺序并不决定这里的顺序，所以必须按类别重排。
     local special = {}
     local general = {}
+    local turret_lines = {}
 
     for key, value in pairs(effect) do
         if key ~= "max" and key ~= "cur" and key ~= "show" and key ~= "enab" and key ~= "name" then
@@ -1157,32 +1175,35 @@ function DevourerPackControlPanel:GetItemEffectLines(item, pack_level)
                         end
                         table.insert(general, desc .. suffix)
                     end
-                elseif key == "mod" and STRINGS.DP_DevourerPack.MOD[value] then
-                    table.insert(special, T("MOD_PREFIX", STRINGS.DP_DevourerPack.MOD[value]))
+                elseif key == "mod" then
+                    -- 模组名已并入对应能力文案(如 防烟(永不妥协))，这里不再单独出一行
                 end
             end
         end
     end
 
-    -- 炮塔用途：这类物品除了背包效果，还会喂给绑定的炮塔(见 add_configs.turret_panel_effects)→ 特殊
+    -- 炮塔用途：这类物品除了背包效果，还会喂给绑定的炮塔(见 add_configs.turret_panel_effects)。
+    -- 有非炮塔词条时照常显示；炮塔词条：已吞过炮塔直接显示，没吞过就在词条后加"（需先吞噬炮塔）"。
+    local has_turret = self:HasBoundTurret()
+    local turret_hint = ((STRINGS.DP_DevourerPack or {}).TURRET_NEED_TURRET) or ""
     local turret_keys = GetTurretPanelKeys(item.key)
     if turret_keys ~= nil then
         local turret_strings = STRINGS.DP_DevourerPack or {}
         for _, turret_key in ipairs(turret_keys) do
             local desc = turret_strings[turret_key]
             if desc ~= nil then
-                table.insert(special, desc)
+                table.insert(turret_lines, has_turret and desc or (desc .. turret_hint))
             end
         end
     end
 
-    -- 炮塔的模组/非原版附加功能：um_only 的条目只在装了「永不妥协」时显示 → 特殊
+    -- 炮塔的模组/非原版附加功能：um_only 的条目只在装了「永不妥协」时显示
     local um_effects = add_configs.turret_um_panel_effects
     local um_entry = um_effects ~= nil and um_effects[item.key] or nil
     if um_entry ~= nil and (not um_entry.um_only or ModCompat.HasUncompromising()) then
         local um_desc = (STRINGS.DP_DevourerPack or {})[um_entry.key]
         if um_desc ~= nil then
-            table.insert(special, um_desc)
+            table.insert(turret_lines, has_turret and um_desc or (um_desc .. turret_hint))
         end
     end
 
@@ -1200,6 +1221,7 @@ function DevourerPackControlPanel:GetItemEffectLines(item, pack_level)
     local lines = {}
     for _, l in ipairs(special) do table.insert(lines, l) end
     for _, l in ipairs(general) do table.insert(lines, l) end
+    for _, l in ipairs(turret_lines) do table.insert(lines, l) end
     for _, l in ipairs(suit_lines) do table.insert(lines, l) end
     return lines
 end

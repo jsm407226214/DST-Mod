@@ -6,7 +6,9 @@
 
 | 目录 | 模组 | 版本 | 简介 |
 |---|---|---|---|
-| `DevourerPack/` | 吞噬者背包 / Devourer Pack | 2.1.5 | 吞噬物品解锁能力与套装、升格背包格子，自带控制面板、炮塔系统与皮肤外观 |
+| `Devourer/` | 吞噬者手杖 / Devourer Hand | 1.1.9 | 吞噬物品获得能力与升级，控制面板切换效果，支持修补与冲锋开关 |
+| `DevourerPack/` | 吞噬者背包 / Devourer Pack | 2.1.6 | 吞噬物品解锁能力与套装、升格背包格子，自带控制面板、炮塔系统与皮肤外观 |
+| `RandomBlueprint/` | 无科技随机蓝图 / Random Blueprint | 1.3.0 | 无科技解锁随机蓝图，暗影灯交易与储物格，多种每日惊喜事件 |
 | `DevourerCleaner/` | 吞噬清理 / Devourer Cleaner | 1.0.4 | 定期清理远离玩家的地面散落物，可选自动堆叠，缓解卡顿 |
 
 ## 目录说明
@@ -17,7 +19,7 @@
 
 ## 使用方式
 
-将 `DevourerPack` 文件夹复制到本地：
+将需要的模组文件夹（如 `DevourerPack`）复制到本地：
 
 - Windows：`文档\Klei\DoNotStarveTogether\<版本号>\mods\`（客户端）或专用服务器 `mods\` 目录
 - 联机时主机与所有客户端需安装同一版本

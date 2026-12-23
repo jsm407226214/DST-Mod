@@ -17,7 +17,7 @@ STRINGS.DEVOURER_CONTROLS = {
         name = "Area Attack",
         hover = "Unlock: pack level 2 plus 3 shadow set pieces (Dark Sword / Night Armor / Bone Armor / Bone Helm / Shadow Thurible / Nightmare Amulet)\n" ..
                 "Effect: each hit smites everything within 3m of the target for shadow damage\n" ..
-                "Scale: 3 pieces = 25% of weapon damage, 6 pieces = 50%; a purple gem in the enchant slot adds another +50% (iridescent gem never shifts to purple), King Cane doubles the gem bonus\n" ..
+                "Scale: 3 pieces = 25% of weapon damage, 6 pieces = 50%; \n" ..
                 "Cost: 1 sanity only when the area hit lands on an extra target (single target = no cost)\n" ..
                 "Skips: walls, structures, followers and moonstorm static",
         options = {
@@ -31,9 +31,9 @@ STRINGS.DEVOURER_CONTROLS = {
     -- 反伤：关闭/单体/群体/全开
     Reflect = {
         name = "Reflection Mode",
-        hover = "Single target: devour Cookie Cutter Cap / Bramble Husk / WX78 Electrification Circuit / Brambleshade Armor for +5 physical reflect each, works at pack level 1\n" ..
+        hover = "Single target: devour Cookie Cutter Cap / Bramble Husk / WX78 Electrification Circuit / Brambleshade Armor for +10 physical reflect each, works at pack level 1\n" ..
                 "AoE: a thorn aura that zaps nearby attackers, from Cookie Cutter Cap / Bramble Husk (1 point each), needs pack level 3\n" ..
-                "Numbers: Brambleshade Armor also adds +5 planar reflect and a reflect worth 1% of the attacker's max health (min 1, 5s cooldown)\n" ..
+                "Numbers: Brambleshade Armor also adds +10 planar reflect and a reflect worth 1% of the attacker's max health (min 1, 5s cooldown)\n" ..
                 "AoE cooldown = 4 - points seconds, so more points zap more often",
         options = {
             { text = "Off", value = 1 },
@@ -64,7 +64,7 @@ STRINGS.DEVOURER_CONTROLS = {
     TreadWater = {
         name = "Water Walk",
         hover = "Unlock: Tread Water needs pack level 3 - Strident Trident / Feathery Canvas / Pearl's Pearl (or Cracked Pearl) each add 1 point; Glide only needs Frosted Fin Cap (Frostjaw trades) or Elf Cap (Winters Feast gift), 1 point each and pack level 1 is enough\n" ..
-                "Surface: Off / Tread / Glide; without Tread Water unlocked (or below pack level 3), picking Tread switches straight to Glide\n" ..
+                "Surface: Off / Tread / Glide; only unlocked modes are offered and you cycle between Off and them; when none is unlocked the unlock requirement is shown\n" ..
                 "Tread Water: walking on water no longer triggers drowning; only on ocean/sea ice hunger burns at (7 - points) times the normal rate, minimum 1x; normal on land\n" ..
                 "Glide: skate on the ocean (official ice/splash fx); stopping, acting, or being knocked back drops you into the water; hunger burns at (7 - points) times while skating, minimum 1x\n" ..
                 "Caves: Off / On (Void Walk); hunger burns at (12 - points) times the normal rate, minimum 1x; cannot glide in caves\n" ..
@@ -129,7 +129,7 @@ STRINGS.DEVOURER_CONTROLS = {
     KeepTemp = {
         name = "Temperature Control",
         hover = "Unlock: pack level 1; warmth (kw) and cooling (kc) accumulate from devoured items\n" ..
-                "Sources: Thermal Stone / Scalemail / Hibearnation Vest / Beefalo Hat / Eyebrella / Ice Hat / Tam o' Shanter / Scorching Sunfish / Ice Bream / WX78 thermal circuits +30, Earmuffs / Cat Cap / Winter Hat +5, Watermelon Hat 15 cooling\n" ..
+                "Sources: Thermal Stone / Scalemail / Hibearnation Vest / Beefalo Hat / Eyebrella / Ice Hat / Tam o' Shanter / Scorching Sunfish / Ice Bream / WX78 thermal circuits +30, Earmuffs / Cat Cap / Winter Hat +5, Watermelon Hat 15 cooling, Floral Shirt 30 cooling\n" ..
                 "Auto Adapt: checks body temperature every second, warms below 35 and cools above 35\n" ..
                 "Priorize Warmth / Cooling: lock one side by hand\n" ..
                 "The 4-piece Four Seasons set doubles both insulation values",
@@ -164,6 +164,20 @@ STRINGS.DEVOURER_CONTROLS = {
     },
 
     -- 杀人蜂开关
+    -- Special attack: master switch for on-hit effects
+    SpecialAttack = {
+        name = "Attack Effects",
+        hover = "Master switch for on-hit effects: electric shock, gestalt allies, abyssal summon, sanity steal\n" ..
+                "Off disables all of them; area attack and extra damage are unaffected\n" ..
+                "Each effect's own switch still applies (both must be on)",
+        options = {
+            { text = "Off", value = 1 },
+            { text = "On", value = 2 }
+        },
+        order = 8.5,
+        default = 2
+    },
+
     DevourerBee = {
         name = "Killer Bee Friendly",
         hover = "Unlock: pack level 2 plus a Bee Queen Crown\n" ..
@@ -425,9 +439,9 @@ STRINGS.DP_DevourerPack = {
                 "Yellow Gem - Crit: 25% chance to deal double damage\n" ..
                 "Green Gem - Siphon: the target keeps losing health scaled to its max, and you heal the same amount\n" ..
                 "Orange Gem - Planar: deals max(15, 25% attack) planar damage, no cooldown\n" ..
-                "Purple Gem - Area: area attack multiplier +50%; map teleport stops consuming purple gems and costs 15% less\n" ..
+                "Purple Gem - Teleport: map teleport stops consuming purple gems and costs 15% less\n" ..
                 "Iridescent Gem - Myriad: after a hit it randomly switches among the five effects above (never purple) and rotates on a timer\n" ..
-                "King Cane (Gem Boost): doubles every gem effect above - purple becomes +100% area and -30% teleport; the 6-piece staff suit subtracts another 30%, with 30% as the teleport floor",
+                "King Cane (Gem Boost): doubles every gem effect above - teleport costs 30% less; the 6-piece staff suit subtracts another 30%, with 30% as the teleport floor",
         NO_ACTIVE_EFFECTS = "No active effects",
         NO_EXTRA_EFFECTS = "No extra effects",
         CURRENT = "Current: %d / %d",
@@ -504,6 +518,9 @@ STRINGS.DP_DevourerPack = {
     },
     MOD = {
         MEDAL = "Functional Medal",
+        bwb = "Beneath the World Below",
+        legion = "Legion",
+        um = "Uncompromising Mode",
     },   
     EVENT = {
         YOTP = "Year of the Pig King",
@@ -580,6 +597,7 @@ STRINGS.DP_DevourerPack = {
         shadow_aoe = "Area damage +%d%%",
         bloodsucking_mult = "Lifesteal multiplier x%g",
         fixed_bloodsucking = "Fixed Lifesteal +%d",
+        sanitysucking = "Sanity Steal +%g/hit",
         batdisguise = "Bat Disguise",
         rocky_block_sound = "Block Sound",
         health_absor = "Damage Absorption +%d%%",
@@ -671,6 +689,7 @@ STRINGS.DP_DevourerPack = {
         sanity = "maximum Sanity+%g",
         hunger = "maximum Hunger+%g",
         dp_spore_immunity = "Spore Rot Immunity",
+        bwb_fungus_immune = "Fungus Immunity (Beneath the World Below)",
         devourer_pack_willow_ember = "Willow Ember Pack",
         
 
@@ -719,12 +738,16 @@ STRINGS.DP_DevourerPack = {
         skeleton = "Bone Wound",
 
         -- 勋章兼容
-        chaos_damage = "Medal Chaos Damage",
-        chaos_defense = "Medal Chaos Defense",
-        chaos_bonus = "Medal Chaos Bonus+%g",
+        chaos_damage = "Chaos Damage (Functional Medal)",
+        chaos_defense = "Chaos Defense (Functional Medal)",
+        chaos_bonus = "Chaos Bonus+%g (Functional Medal)",
 
         -- 棱镜兼容
-        siv_blood_l_reducer = "Siving Blood Sucking Reducer+%g%%",
+        siv_blood_l_reducer = "Siving Blood Sucking Reducer+%g%% (Legion)",
+
+        -- Football set / Pig house
+        football_suit = "Rookie Start",
+        pighouse_regen = "Pig Regen x2",
 
         
         recipe1 = "Science Machine",
@@ -778,7 +801,8 @@ STRINGS.DP_DevourerPack.TURRET_BROKEN_DEPLOY_TIME = "Repairing — %s left befor
 STRINGS.DP_DevourerPack.TURRET_TIME_FMT = "%dm %ds"
 STRINGS.DP_DevourerPack.TURRET_TIME_FMT_SEC = "%ds"
 STRINGS.DP_DevourerPack.TURRET_FULL = "That turret upgrade is already maxed"
-STRINGS.DP_DevourerPack.TURRET_NEED_TURRET = " (devour an Eye Turret first)" -- short hint appended after the effect when no turret is bound
+STRINGS.DP_DevourerPack.TURRET_NEED_TURRET = " (devour a turret first)" -- short hint appended after a turret effect line when no turret is bound
+STRINGS.DP_DevourerPack.TURRET_HINT_SEP = ", " -- separates normal pack effects from turret effect lines
 STRINGS.DP_DevourerPack.TURRET_UPGRADE = "Turret empowered: %s"
 STRINGS.DP_DevourerPack.TURRET_CRYSTALEYE = "Turret gained a cooling field: the area's temperature is lowered"
 STRINGS.DP_DevourerPack.TURRET_HEAT = "Turret gained a warming field: the area's temperature is raised"
@@ -802,7 +826,7 @@ STRINGS.DP_DevourerPack.TURRET_DELTA = {
     lure_guard = "lureplant guard",
     ice_lv = "no ice",
     acid_lv = "rain dome",
-    smog_guard = "smoke guard",
+    smog_guard = "smoke guard (Uncompromising Mode)",
     quake_lv = "sinkhole guard",
     cavequake_lv = "quake guard",
     bigquake_lv = "big quake guard",
@@ -822,7 +846,7 @@ STRINGS.DP_DevourerPack.TURRET_EFFECT_CAVEQUAKE = "Turret: cave quake debris sta
 STRINGS.DP_DevourerPack.TURRET_EFFECT_BIGQUAKE = "Turret: big quake boulders stay out (includes small quakes)"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_METEOR = "Turret: meteor guard"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_LURE = "Turret: no lureplants or eyeplants spawn in the field"
-STRINGS.DP_DevourerPack.TURRET_EFFECT_ORIGINTREE = "Turret: field is immune to spacetime collapse (needs Functional Medal)"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_ORIGINTREE = "Turret: field is immune to spacetime collapse (Functional Medal)"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_ACID = "Turret: blocks rain and acid rain; frog rain stays out"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_FARM = "Turret: farming +1"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_FARM_2 = "Turret: farming +2"
@@ -833,10 +857,10 @@ STRINGS.DP_DevourerPack.TURRET_EFFECT_SANREGEN_BIG = "Turret: +0.1 sanity/s"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_PEARL = "Turret: +0.05 HP/s, +0.05 sanity/s; healing aura also restores max health (black blood) 0.1%/s"
 
 -- Only shown when Uncompromising Mode is loaded (the sandstorm line is vanilla weather, always shown)
-STRINGS.DP_DevourerPack.TURRET_EFFECT_ROD_UM = "Turret: at lightning rod Lv2, no storm lightning orbs spawn in the field"
-STRINGS.DP_DevourerPack.TURRET_EFFECT_HEAT_UM = "Turret: no snow piles spawn and blizzards are nullified"
-STRINGS.DP_DevourerPack.TURRET_EFFECT_QUAKE_UM = "Turret: sandstorms are ignored inside the field"
-STRINGS.DP_DevourerPack.TURRET_EFFECT_SMOG_UM = "Turret: no smoke clouds can exist in the field (smoke lowers max health)"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_ROD_UM = "Turret: at lightning rod Lv2, no storm lightning orbs spawn in the field (Uncompromising Mode)"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_HEAT_UM = "Turret: no snow piles spawn and blizzards are nullified (Uncompromising Mode)"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_QUAKE_UM = "Turret: sandstorms are ignored inside the field (Uncompromising Mode)"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_SMOG_UM = "Turret: Smoke Guard (Uncompromising Mode), no smoke clouds can exist in the field (smoke lowers max health)"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_CRYSTALEYE = "Turret: field is 10°C colder, plants won't ignite"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_HEAT = "Turret: field is 10°C warmer, no ice"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_RANGE = "Turret: field radius up"
@@ -863,7 +887,7 @@ STRINGS.DP_DevourerPack.TURRET_L_METEOR = "Meteor guard"
 STRINGS.DP_DevourerPack.TURRET_L_ICE = "No ice"
 STRINGS.DP_DevourerPack.TURRET_L_ACID = "Rain dome"
 STRINGS.DP_DevourerPack.TURRET_L_FARM = "Farming"
-STRINGS.DP_DevourerPack.TURRET_L_SMOG = "Smoke Guard"
+STRINGS.DP_DevourerPack.TURRET_L_SMOG = "Smoke Guard (Uncompromising Mode)"
 STRINGS.DP_DevourerPack.TURRET_L_LURE = "Lureplant guard"
 STRINGS.DP_DevourerPack.TURRET_L_HPREGEN = "HP aura"
 STRINGS.DP_DevourerPack.TURRET_L_SANREGEN = "Sanity aura"

@@ -765,7 +765,7 @@ end
 local ENCHANT_GEM_EFFECTS = {
     redgem = "bloodboil",         -- 红宝石·血沸
     bluegem = "frostbite",        -- 蓝宝石·霜噬
-    purplegem = "area",           -- 紫宝石·范围增强(范围攻击倍率 +0.5，宝石增幅 +1.0；另免传送紫宝石并减 15%，增幅 30%)
+    purplegem = "teleport",       -- 紫宝石·传送(只免传送紫宝石并减 15%，增幅 30%，无命中效果)
     yellowgem = "crit",          -- 黄宝石·暴击(普通 25% 概率 ×2；彩变 25% ×3；国王彩 50% ×3)
     greengem = "poison",          -- 绿宝石·虹吸毒(按目标最大生命持续掉血，同量回血)
     orangegem = "planar10",       -- 橙宝石：位面伤害 = max(15, 攻击力25%)(无冷却)
@@ -796,8 +796,6 @@ local FROSTBITE_SLOW = 0.5          -- 减速到50%移速
 local FROSTBITE_SLOW_BOOST = 0.25   -- 国王权杖增幅后减速到25%移速
 local FROSTBITE_SLOW_DURATION = 5   -- 减速/层数持续秒数
 
--- 紫宝石·范围增强：普通 +0.5 范围伤害倍率；国王权杖 +1.0；彩变紫按彩宝石总倍率(国王权杖 1.5)
-local AREA_BOOST = 0.5
 
 -- 电击攻击(electricattack_nigth/day，自实现闪电链，不用官方 buff)：
 -- 武器攻击力50%的电系伤害，连锁 ELECTRIC_CHAIN_COUNT 个附近敌人；
@@ -858,7 +856,7 @@ local ORANGE_PLANAR_PCT = 0.25
 local MORPH_DURATION = 60
 local MORPH_MULT = 1.5
 local MORPH_BOOSTED_MULT = 3        -- 吞噬国王权杖后彩宝石其他效果总倍率3倍(暴击固定3，见 MORPH_CRIT_MULT)
--- 彩宝石变身池：紫宝石不参与(紫的效果挂在范围攻击和传送消耗上，随机过来会和格子里那颗糊在一起)
+-- 彩宝石变身池：紫宝石不参与(紫的效果只挂在传送消耗上)
 local MORPH_POOL = { "bloodboil", "frostbite", "crit", "poison", "planar10" }
 
 -- 彩宝石变身效果中文名(日志用)
@@ -1714,6 +1712,7 @@ function Devourer:OnInit()
     self.mod = {
         medal = HasComponentCanAdd(self.inst, "medal_chaosdamage"),
         legion = HasComponentCanAdd(self.inst, "lifebender"),
+        bwb = ModCompatUtil.HasBWB(), -- 深埋之下：净化护符联动(毒蕈免疫)
         random_blueprint = TUNING.RANDOM_BLUEPRINT_CHECK, -- 无科技随机蓝图
     }
     -- IsModEnabledAny("modname") 也可以用来判断是否启用某个模组，modname是workshop-创意工坊id，不确定steam和wegame是否一致，所以不用这个方法
@@ -2046,11 +2045,6 @@ function Devourer:AreaAttack(player, data)
             player:PushEvent("onareaattackother", { target = ent, weapon = weapon, stimuli = "shadow" })
             local tierEffects = self:GetSuitTiers("shadow")
             local area_mult = (tierEffects and tierEffects.shadow_aoe) or 0.25
-            -- 紫宝石·范围增强：倍率 +0.5(吃了国王权杖的宝石增幅再翻倍到 +1.0)
-            if self._enchant_gem == "purplegem" then
-                local gem_boost = (self.stats and self.stats.gem_boost) or 0
-                area_mult = area_mult + (AREA_BOOST * (gem_boost > 0 and 2 or 1))
-            end
             local dmg, spdmg = player.components.combat:CalcDamage(ent, weapon, area_mult)
             ent.components.combat:GetAttacked(player, dmg, weapon, "shadow", spdmg)
         end
@@ -2116,6 +2110,7 @@ function Devourer:On_Attack(player, data)
     -- 铥矿棒·深渊召唤：吞过铥矿棒后，攻击时按官方概率(吃幸运)召唤 shadowtentacle
     -- 控制面板「深渊召唤」关掉时整段跳过(连幸运判定都不掷)：后期一次两条、攻击频次高会明显拖服务器
     if self.stats and self.stats.abyss_summon and self.stats.abyss_summon > 0 and owner ~= nil and owner:IsValid()
+        and self:CheckControlSwitch("SpecialAttack", 2)
         and self:CheckControlSwitch("AbyssSummon", 2)
         and TryLuckRoll ~= nil and LuckFormulas ~= nil
         and TryLuckRoll(owner, ABYSS_SUMMON_BASE_CHANCE, LuckFormulas.ShadowTentacleSpawn) then
@@ -2153,7 +2148,7 @@ function Devourer:On_Attack(player, data)
     if self and data and data.target ~= nil and data.target:IsValid() and not data.redirected then
         local stats = self.stats
         if stats then
-            if stats.gestaltattack and self:CheckControlSwitch("GestaltAttack", 2) then
+            if stats.gestaltattack and self:CheckControlSwitch("SpecialAttack", 2) and self:CheckControlSwitch("GestaltAttack", 2) then
                 spawn_gestalt(self, player, data.target)
             end
         end
@@ -2217,6 +2212,15 @@ function Devourer:On_Hit(player, data)
             and player ~= nil and player.components.health and not player.components.health:IsDead() then
             player.components.health:DoDelta(stats.fixed_bloodsucking * (stats.bloodsucking_mult or 1) * lifesteal_scale)
         end
+        -- 精神吸取(暗影心房/附身暗影心房)：只吸有生命值的目标(建筑/假人不算)，吃攻击特效开关；
+        -- 反伤/荆棘 AOE 也能触发，和吸血一样只吸一半
+        if stats.sanitysucking and stats.sanitysucking > 0
+            and self:CheckControlSwitch("SpecialAttack", 2)
+            and data.target ~= nil and data.target.components ~= nil
+            and data.target.components.health ~= nil
+            and player ~= nil and player.components.sanity then
+            player.components.sanity:DoDelta(stats.sanitysucking * lifesteal_scale)
+        end
 
         -- 装备反伤 / 荆棘 AOE 都只保留吸血，其余全部跳过
         if source == "reflect" or source == "aoe_reflect" then
@@ -2271,7 +2275,8 @@ function Devourer:On_Hit(player, data)
         add_utils.debug_print(string.format("[电击] 门控 night=%s day=%s 开关=%s 时段=%s",
             tostring(stats.electricattack_nigth), tostring(stats.electricattack_day),
             tostring(self.control_switch.Electric), tostring(TheWorld.state.phase)))
-        if (stats.electricattack_nigth or stats.electricattack_day) and self.control_switch.Electric == 2 then
+        if (stats.electricattack_nigth or stats.electricattack_day) and self.control_switch.Electric == 2
+            and self:CheckControlSwitch("SpecialAttack", 2) then
             local phase = TheWorld.state.phase
             local elec_ok = false
             if stats.electricattack_nigth and stats.electricattack_day then
@@ -2314,7 +2319,7 @@ function Devourer:On_Hit(player, data)
     self._attack_hit = false  -- 标记攻击状态，避免重复触发
 end
 -- 附魔格子：对命中目标施加宝石效果(由 On_Hit 调用；全部每击触发，无冷却，
--- 彩宝石·万象为独立状态机：变身优先、无冷却，随机池不含紫宝石；紫宝石·范围增强无命中效果，见 AreaAttack)
+-- 彩宝石·万象为独立状态机：变身优先、无冷却，随机池不含紫宝石；紫宝石·传送无命中效果)
 function Devourer:ApplyEnchant(player, target, weapon)
     if not (self and target and target:IsValid()) then
         return
@@ -2336,8 +2341,8 @@ function Devourer:ApplyEnchant(player, target, weapon)
         effect = ENCHANT_GEM_EFFECTS[self._enchant_gem]
     end
 
-    -- area：紫宝石为范围伤害增强；crit：黄宝石暴击在 On_Attack 处理——命中均无直接效果
-    if effect == nil or effect == "area" or effect == "crit" then
+    -- teleport：紫宝石只影响传送消耗；crit：黄宝石暴击在 On_Attack 处理——命中均无直接效果
+    if effect == nil or effect == "teleport" or effect == "crit" then
         return
     end
 
@@ -3425,6 +3430,10 @@ function Devourer:EquipUpdate(inst, owner)
             owner:AddTag("chessbff")
             add_utils.debug_print("[角色标签] 已添加: chessbff (棋圣·发条之友)")
         end
+        -- 深埋之下联动：吞噬净化护符 → 挂毒蕈免疫标签(scripts/init/other_patches.lua 里的钩子读这个标签生效)
+        if stats.bwb_fungus_immune then
+            self:AddPlayerTag(owner, "bwb_fungus_immune", "毒蕈免疫")
+        end
         self:UpdateChessBonus(owner, stats)
         
         if attackother then -- 攻击事件监听
@@ -3940,6 +3949,8 @@ function Devourer:UnEquipUpdate(inst, owner)
         self:RemovePlayerTag(owner, "mightiness_mighty")
         self:RemovePlayerTag(owner, "chessfriend")
         self:RemovePlayerTag(owner, "chessbff")
+        -- 深埋之下联动：卸下后摘掉毒蕈免疫标签(other_patches 的钩子会自动释放强制净化)
+        self:RemovePlayerTag(owner, "bwb_fungus_immune")
         self:UpdateChessBonus(owner, nil) -- 棋圣：清掉背包在 clockworktracker 上的那份额度
 
         if inst._onattack then -- 安全移除之前的回调(如果存在)
@@ -4230,6 +4241,7 @@ function Devourer:Upgrade()
         creep = false,          -- 蜘蛛巢不减速
         bloodsucking = 0,       -- 吸血
         fixed_bloodsucking = 0, -- 固定吸血(不限制远近)
+        sanitysucking = 0,      -- 精神吸取(命中带生命值目标回精神)
         bloodsucking_suit = 0,  -- 吸血套件数
         bloodsucking_mult = 1,  -- 吸血倍率(默认1，吸血套3件时覆写为2)
         rebirth = false,        -- 复活
@@ -4291,6 +4303,7 @@ function Devourer:Upgrade()
         -- carnivore = false,          -- 肉食主义者(可以吃肉)
         -- cookperson = false,           -- 大厨(不挑食)
         dp_spore_immunity = false,   -- 孢子腐烂免疫
+        bwb_fungus_immune = false,   -- 深埋之下：毒蕈孢子与饥饿上限惩罚免疫(吞噬净化护符)
         devourer_pack_willow_ember = false, -- 余烬背包
         batdisguise = false,         -- 蝙蝠伪装
         rocky_block_sound = false,   -- 格挡音效
@@ -4327,6 +4340,8 @@ function Devourer:Upgrade()
         chain_range_add = 0,    -- 电击连锁距离加值(米)
         chain_count_add = 0,    -- 电击连锁目标加值(个)
         pig_guard_suit = 0,     -- 猪人守护(猪皮制品件数)
+        football_suit = 0,      -- 橄榄球套装(橄榄球头盔+木甲+火腿棒件数)
+        pighouse_regen = false, -- 猪屋：吞噬者猪人回血翻倍
         pig_level_cap = 0,      -- 猪人等级上限(0 表示不设限)
         chess_suit = 0,         -- 棋圣(发条棋子件数，棋圣电路顶 3 件)
         chess_noaggro = 0,      -- 发条之友(>0 时给主人挂 chessbff 标签，完全不索敌)
@@ -5641,14 +5656,12 @@ function Devourer:_HandleTreadWater(value)
                 return STRINGS.DP_DevourerPack.NOT_TREADWATER_CAVE
             end
         elseif not (lv >= 3 and (stats.treadwater or 0) > 0) then
-            -- 没解锁踏水或背包没到3级：解锁了滑行就直接切到滑行档，而不是停在踏水档
-            if (stats.glide or 0) > 0 then
-                new_value = 3
-            elseif lv < 3 then
+            -- 地表踏水档必须满足 3 级+踏水来源；不再自动降级成滑行档，
+            -- 否则控制面板会在 关闭(1) 与 滑行(3) 中间卡一个必被弹回的"踏水(2)"，导致关不掉
+            if lv < 3 then
                 return STRINGS.DP_DevourerPack.CONTROL_LOCK.NEED_LV3
-            else
-                return STRINGS.DP_DevourerPack.NOT_TREADWATER
             end
+            return STRINGS.DP_DevourerPack.NOT_TREADWATER
         end
     elseif value == 3 then
         if is_cave then
@@ -5686,6 +5699,9 @@ function Devourer:OnRemoveFromEntity()
     self:_StopWindHover()
     self:_StopTreadWaterTask()
     local owner = GetWaterWalkOwner(self.inst)
+    if owner ~= nil and owner:IsValid() then
+        self:RemovePlayerTag(owner, "bwb_fungus_immune")
+    end
     if self._waterwalk_mode == WATERWALK_GLIDE then
         self:_DeactivateGlide(owner, false)
     end
@@ -6183,6 +6199,36 @@ function Devourer:_ReplayTurretFeeds()
     end
 end
 
+-- 炮塔用途的"词条说明"文本：与面板 turret_panel_effects / turret_um_panel_effects 同源。
+-- 没吞噬/绑定炮塔时调用方会在后面拼上"（需先吞噬炮塔）"；已有炮塔则直接显示。
+local function GetTurretEffectDescription(prefab)
+    local keys = add_configs.turret_panel_effects and add_configs.turret_panel_effects[prefab]
+    if keys == nil then
+        return nil
+    end
+    if type(keys) == "string" then
+        keys = { keys }
+    end
+    local parts = {}
+    for _, key in ipairs(keys) do
+        local text = STRINGS.DP_DevourerPack[key]
+        if text ~= nil and text ~= "" then
+            table.insert(parts, text)
+        end
+    end
+    local um_entry = add_configs.turret_um_panel_effects and add_configs.turret_um_panel_effects[prefab]
+    if um_entry ~= nil and (not um_entry.um_only or ModCompatUtil.HasUncompromising()) then
+        local text = STRINGS.DP_DevourerPack[um_entry.key]
+        if text ~= nil and text ~= "" then
+            table.insert(parts, text)
+        end
+    end
+    if #parts == 0 then
+        return nil
+    end
+    return table.concat(parts, "；")
+end
+
 -- 炮塔用途物品：材料加层数、能力建筑置位、扩距建筑扩半径。
 -- 只管"炮塔那一份"，消耗和背包记账由 OnDevourer 的普通流程做，所以没绑炮塔也照样能吞。
 -- count 是本次实际消耗的数量(堆叠材料会一次喂多层)。返回要替换普通吞噬公告的文案，nil 表示沿用普通公告。
@@ -6196,8 +6242,13 @@ function Devourer:_ApplyTurretFeed(item, count)
     end
     local data = self:GetTurretData()
     if data == nil then
-        -- 第二个返回值 true = 这是"还没吞噬眼球炮塔"的提示：直接接在效果后面，不用"；"分隔
-        return STRINGS.DP_DevourerPack.TURRET_NEED_TURRET, true
+        -- 第二个返回值 true = 这是"还没吞噬炮塔"的提示：词条保持显示，只在后面接短提示
+        local turret_desc = GetTurretEffectDescription(prefab)
+        local hint = STRINGS.DP_DevourerPack.TURRET_NEED_TURRET
+        if turret_desc ~= nil then
+            return turret_desc .. hint, true
+        end
+        return hint, true
     end
     local msgs = {}
     -- 同一件材料可以同时给能力和扩距(龙鳞火炉/冰眼结晶器/暗影伞)，逐条结算完合并成一句公告
@@ -6350,8 +6401,8 @@ function Devourer:OnDevourer(item, owner)
         msg = STRINGS.DP_DevourerPack.DELICIOUS_BASE .. effectDesc
         if turret_msg ~= nil then
             if turret_hint then
-                -- 没吞噬眼球炮塔：正常效果后面直接加括号提示，不显示"未绑定炮塔没有可强化对象"
-                msg = msg .. turret_msg
+                -- 没吞噬炮塔：炮塔词条后面带"（需先吞噬炮塔）"，拼在正常背包效果之后(逗号分隔)
+                msg = msg .. (STRINGS.DP_DevourerPack.TURRET_HINT_SEP or "，") .. turret_msg
             else
                 msg = msg .. STRINGS.DP_DevourerPack.TURRET_FEED_SEP .. turret_msg
             end

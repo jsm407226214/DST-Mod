@@ -80,6 +80,7 @@ config.excluded_extra_defense =  {
     add_slot_cols = true,
     bloodsucking = true,            -- 吸血不吃界限突破(用户要求)
     fixed_bloodsucking = true,      -- 固定吸血同样不吃
+    sanitysucking = true,           -- 精神吸取(固定值，不吃界限突破)
     -- shadowlevel = true,
     season = true,
     ruins = true,
@@ -113,6 +114,7 @@ config.excluded_extra_defense =  {
     pig_guard_suit = true,          -- 猪人守护件数，不参与界限突破加成
     pig_level_cap = true,           -- 猪人等级上限(整数级，被加成会变成小数)
     chess_suit = true,              -- 棋圣件数，不参与界限突破加成
+    football_suit = true,           -- 橄榄球套装件数，不参与界限突破加成
     chess_bonus = true,             -- 发条跟随上限加值(整数，被加成会变成小数)
     chess_noaggro = true,           -- 棋圣标签开关(0/1)
     chess_noresist = true,          -- 电击无视触电防抖开关(0/1)
@@ -202,6 +204,8 @@ config.level_up = {
             abyss_summon = true,                -- 铥矿棒"深渊召唤"(1 级即允许)
             hidesmeats = true,                  -- 肉类隐藏
             pig_guard_suit = true,              -- 猪人守护套装(猪皮制品，解锁召唤并给等级上限)
+            football_suit = true,               -- 橄榄球套装(橄榄球头盔+木甲+火腿棒，1 级生效)
+            pighouse_regen = true,              -- 猪屋：吞噬者猪人回血翻倍(1 级生效)
             bravery_buff = true,                -- 勇气buff
             chaos_damage = true,                -- 混沌伤害开关
             chaos_defense = true,               -- 混沌防御开关
@@ -226,6 +230,7 @@ config.level_up = {
             sleep_sanity = true,               -- 睡觉恢复精神
             sleep_hunger_cost = true,          -- 睡觉饥饿消耗
             dp_spore_immunity = true,          -- 孢子腐烂免疫
+            bwb_fungus_immune = true,          -- 毒蕈免疫(深埋之下联动：毒蕈孢子与饥饿上限惩罚免疫)
             devourer_pack_willow_ember = true, -- 余烬背包
             rocky_block_sound = true,           -- 格挡音效(1级生效)
             health_absor = true,                -- 额外减伤(1级生效)
@@ -323,6 +328,7 @@ config.level_up = {
             -- snow_slot = true,                   -- 制冷格子
             bloodsucking_suit = true,           -- 吸血套件数(2级生效)
             fixed_bloodsucking = true,          -- 固定吸血(2级生效)
+            sanitysucking = true,               -- 精神吸取(2级生效)
             wintersfeast_scare = true,          -- 叮当盔甲：受击恐慌周围普通生物(2级生效)
         }
     },
@@ -557,6 +563,9 @@ config.upgrade_effects = {
 
     opalpreciousgem = { kw = 60, kc = 60, light = 1, preserver = 0.1, speed = 0.05, dapperness = 1, health = 1, saresistance = 0.1, nightvision = 1   }, -- 彩虹宝石/Iridescent Gem
     blueamulet = { kc = 30, firedreduction = 0.25 },            -- 寒冰护符/Chilled Amulet
+
+    -- 深埋之下(BWB)联动：吞噬净化护符 → 免疫毒蕈孢子与饥饿上限惩罚(见 init/other_patches.lua)
+    cyanamulet = { bwb_fungus_immune = true, mod = "bwb" },     -- 净化护符/Purification Amulet
     
     raincoat = { waterproof = 0.5 },  -- 雨衣/Rain Coat
     walrushat = { kw = 30, dapperness = 1, stronghead = 1 },  -- 贝雷帽/Tam o' Shanter
@@ -572,6 +581,7 @@ config.upgrade_effects = {
     rainhat = { stronghead = 1 },  -- 雨帽/Rain Hat
     featherhat = { stronghead = 1 },  -- 羽毛帽/Feather Hat
     watermelonhat = { stronghead = 1, kc = 15 },  -- 西瓜帽/Watermelon Hat
+    hawaiianshirt = { kc = 30 },                 -- 花衬衫/Floral Shirt(隔热30)
     minerhat = { stronghead = 1, light = 0.5, nightvision = 1 },  -- 矿工头盔/Miner Hat（夜视套装第5件，4件即可解锁）
     catcoonhat = { stronghead = 1, kw = 5 },  -- 猫帽/Cat Cap
     beefalohat = { stronghead = 1, kw = 30, beefalo = true }, -- 牛角帽/Beefalo Hat(牛牛伪装)
@@ -609,7 +619,7 @@ config.upgrade_effects = {
     armorwagpunk = { defense = 0.05, speed = 0.05, warbis = 1 }, -- W.A.R.B.I.S.盔甲/W.A.R.B.I.S. Armor
     shieldofterror = { defense = 0.05, hunger_rate = 0.1, terraria = 1 }, -- 恐怖盾牌/Shield of Terror
     eyemaskhat = { defense = 0.05, hunger_rate = 0.1, terraria = 1, stronghead = 1 }, -- 眼面具/Eye Mask
-    cookiecutterhat = { defense = 0.05, basereflect = 5, aoereflect = 1, stronghead = 1 }, -- 饼干切割机帽子/Cookie Cutter Cap
+    cookiecutterhat = { defense = 0.05, basereflect = 10, aoereflect = 1, stronghead = 1 }, -- 饼干切割机帽子/Cookie Cutter Cap
     scraphat = { defense = 0.05, junk = true, preserver = 0.1 }, -- 拾荒尖帽/Scrappy Chapauldron
 
     staff_tornado = { externaldamage = 0.05, damage = 1, notraptrigger = 1 }, -- 天气风向标/Weather Pain(风之力套装)
@@ -636,7 +646,7 @@ config.upgrade_effects = {
     fence_rotator = { damage = 1 }, -- 栅栏击剑/Fencing Sword
     ruins_bat = { damage = 1, stronggrip = 1, ruins = 1, abyss_summon = 1 },    -- 铥矿棒/Thulecite Club(abyss_summon=深渊召唤：攻击概率召小触手)
     tentaclespike = { damage = 1, stronggrip = 1 },  -- 触手尖刺/Tentacle Spike
-    hambat = { damage = 1, stronggrip = 1, pig_guard_suit = 1 },  -- 火腿棒/Ham Bat
+    hambat = { damage = 1, stronggrip = 1, pig_guard_suit = 1, football_suit = 1 },  -- 火腿棒/Ham Bat
     glasscutter = { damage = 2 },  -- 玻璃刀/Glass Cutter
     multitool_axe_pickaxe = { damage = 1, chopwork = 0.1,minework = 0.1 },  --多用斧镐/Pick/Axe
     moonglassaxe = { chopwork = 0.2 },  --月光玻璃斧/Moon Glass Axe
@@ -686,8 +696,8 @@ config.upgrade_effects = {
     lavae_egg = { freeze_res = 1 }, -- 岩浆虫卵/Lavae Egg
     -- lavae_egg_cracked = { freeze_res = 1 }, -- 正在孵化的岩浆虫卵/Lavae Egg
     malbatross_feathered_weave = { treadwater = 1 }, -- 羽毛帆布/Feathery Canvas
-    shadowheart = { voidwalk = 1, max = 1 }, -- 暗影心房/Shadow Atrium：Voidwalk + 炮塔位面防御+5(喂法见 turret_modules)
-    shadowheart_infused = { voidwalk = 1, max = 1 }, -- 附身暗影心房/Possessed Shadow Atrium：同上
+    shadowheart = { voidwalk = 1, sanitysucking = 0.5, max = 1 }, -- 暗影心房/Shadow Atrium：Voidwalk + 精神吸取0.5/击 + 炮塔位面防御+5(喂法见 turret_modules)
+    shadowheart_infused = { voidwalk = 1, sanitysucking = 0.5, max = 1 }, -- 附身暗影心房/Possessed Shadow Atrium：同上
     atrium_key = { voidwalk = 1, not_remove = true }, -- 远古钥匙/Ancient Key
     antlionhat = { walksinkhole = true, stronghead = 1 }, -- 刮地皮头盔/Turf-Raiser Helm
     wagdrone_rolling = { chopwork = 0.2, minework = 0.2, no_move = true },   -- 螨地爬/Terramite(非物品实体：拿背包对地上吞)
@@ -735,7 +745,7 @@ config.upgrade_effects = {
     -- WX78专属
     wx78module_light = { light = 1, role = "wx78"  }, -- 照明电路/Illumination Circuit
     wx78module_nightvision = { light = 1, role = "wx78"  }, -- 光电电路/Optoelectronic Circuit
-    wx78module_taser = { insulated = true, basereflect = 5,  role = "wx78"  }, -- 电气化电路/Electrification Circuit
+    wx78module_taser = { insulated = true, basereflect = 10,  role = "wx78"  }, -- 电气化电路/Electrification Circuit
     wx78module_cold = { kw = 30, role = "wx78"  }, -- 制冷电路/Refrigerant Circuit
     wx78module_heat = { kc = 30, role = "wx78"  }, -- 热能电路/Thermal Circuit
     wx78module_movespeed2 = { speed = 0.1, role = "wx78"  }, -- 超级加速电路/Super-Acceleration Circuit
@@ -745,8 +755,8 @@ config.upgrade_effects = {
     -- mermhat = { mermdisguise = true },-- 聪明的伪装/Clever Disguise
 
     -- 沃姆伍德专属(植物人)
-    armor_bramble = { defense = 0.05, bramble_resistant = true, basereflect = 5, aoereflect = 1, role = "wormwood"  }, -- 荆棘外壳/Bramble Husk
-    armor_lunarplant_husk = { defense = 0.05, planardefense = 5, basereflect = 5, planarreflect = 5, specialreflect = 0.01, role = "wormwood"  }, -- 荆棘茄甲/Brambleshade Armor
+    armor_bramble = { defense = 0.05, bramble_resistant = true, basereflect = 10, aoereflect = 1, role = "wormwood"  }, -- 荆棘外壳/Bramble Husk
+    armor_lunarplant_husk = { defense = 0.05, planardefense = 5, basereflect = 10, planarreflect = 10, specialreflect = 0.01, role = "wormwood"  }, -- 荆棘茄甲/Brambleshade Armor
 
     -- 薇洛
     lighter = { freeze_res = 1, light = 1, devourer_pack_willow_ember = true, role = "willow" },  -- 薇洛的打火机/Willow's Lighter
@@ -776,14 +786,18 @@ config.upgrade_effects = {
     -- 水面滑行(1级解锁)：两顶帽子各+1点滑行、保暖+10、带鲨鱼伪装
     -- 滑行倍率 = max(7 - 滑行点数, 1) 且只在真正滑行(水面/海冰)时生效；小精灵帽是冬季盛宴活动专属
     iceskaterhat = { kw = 10, glide = 1, scarytooceanprey = true }, -- 霜鳍帽/Frosted Fin Cap(大霜鲨交易)
-    iceskater_wfhat = { kw = 10, glide = 1, scarytooceanprey = true, event = "WINTERS_FEAST" }, -- 小精灵帽/Elf Cap(冬季盛宴)
+    iceskater_wfhat = { kw = 10, glide = 1, event = "WINTERS_FEAST" }, -- 小精灵帽/Elf Cap(冬季盛宴)：只保留滑行与保暖
 
     -- 叮当盔甲(冬季盛宴)：防御+5%、保暖+10；被攻击/格挡时恐慌周围普通生物(2级解锁)
     armor_wintersfeastbug = { defense = 0.05, kw = 10, wintersfeast_scare = true, event = "WINTERS_FEAST" }, -- 叮当盔甲/Chiming Armor
 
     -- 猪人守护：猪皮制品三件套(橄榄球头盔/火腿棒/猪鼻铸币)，见 config.suits.pig_guard_suit
-    footballhat = { pig_guard_suit = 1 },   -- 橄榄球头盔/Football Helmet
+    footballhat = { defense = 0.025, pig_guard_suit = 1, football_suit = 1 },   -- 橄榄球头盔/Football Helmet(橄榄球套装)
     pig_coin = { pig_guard_suit = 1 },      -- 猪鼻铸币/Pig Coin
+    -- 木甲：橄榄球套装之一，单件防御+2.5%
+    armorwood = { defense = 0.025, football_suit = 1 },   -- 木甲/Log Suit
+    -- 猪屋：吞噬后吞噬者猪人的自动回血翻倍(非战斗回血 + 召回后回血)
+    pighouse = { pighouse_regen = true, no_move = true, max = 1 },   -- 猪屋/Pig House
 
     -- 棋圣：风滚草开出的六枚发条棋子(同一种吞多少都只算 1 件，见 suit_once)，
     -- 机器人的棋圣电路一件顶 3 件，所以满值 6+3=9 层只有机器人能凑到
@@ -855,8 +869,7 @@ config.upgrade_effects = {
     lunar_forge = { no_move = true, recipe_lunar = true }, -- 辉煌铁匠铺/Brightsmithy
     shadow_forge = { no_move = true, recipe_shadow = true }, -- 暗影术基座/Shadowcraft Plinth
     -- lunar_forge_kit = { lunar_forge = true, except = "lunar_forge" }, -- 辉煌铁匠铺套装/Brightsmithy Kit
-    moon_altar_astral = { no_move = true, recipe2_moon = true, except = "moon_altar", not_remove = true }, -- 天体圣殿/Celestial Sanctum
-    moon_altar = { no_move = true, recipe2_moon = true, except = "moon_altar_astral", not_remove = true }, -- 天体祭坛/Celestial Altar
+    moon_altar = { no_move = true, recipe2_moon = true, not_remove = true }, -- 天体祭坛/Celestial Altar
 
     -- 随地大小睡
     tent = { no_move = true, night_sleep = true, sleep_health = 0.5, sleep_sanity = 0.25, sleep_hunger_cost = 0.5 }, -- 帐篷/Tent
@@ -1190,6 +1203,15 @@ config.suits = {
             [3] = { pig_level_cap = 30 },
         },
     },
+    -- 橄榄球套装：橄榄球头盔 + 木甲 + 火腿棒
+    -- 2 件：免伤+5%；3 件：伤害+5(两件装备各自的防御+2.5%写在单件上，不在这里)
+    football_suit = {
+        type = "stack",
+        tiers = {
+            [2] = { health_absor = 0.05 },
+            [3] = { damage = 5 },
+        },
+    },
     -- 棋圣：发条棋子(六枚风滚草棋子 + 机器人的棋圣电路顶 3 件)，叠加型，满值 9
     -- 3 件＝发条之友(chessbff，完全不索敌)；6 件多带 1 类上限并追加 15% 对发条伤害；
     -- 9 件再多带 1 类上限(bonus 共 6，跨三类共享)，且电击可以连续电倒发条(无视官方防抖)
@@ -1243,6 +1265,8 @@ config.pack_slot_set = {
 }
 config.mod_check = {
     medal = "",    -- 能力勋章
+    bwb = "",      -- 深埋之下
+    legion = "",   -- 棱镜
 }
 config.mod_icon = {
     [1] = "queen_clap_icon",  -- 女王拍手

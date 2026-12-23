@@ -307,3 +307,145 @@ ACTIONS.DROP.fn = function(act)
     end
     return old_drop_action_fn(act)
 end
+
+-- ============================================================
+-- 深埋之下(BWB)联动：吞噬净化护符 → 毒蕈孢子与饥饿上限惩罚免疫
+-- 状态只走现有玩家标签：devourer.lua 装备时 AddPlayerTag(owner, "bwb_fungus_immune")，
+-- 卸下/移除时 RemovePlayerTag；这里的钩子读标签生效，BWB 没装(ModCompat.HasBWB() 为 false)
+-- 或对应字段/方法不存在时什么都不做。
+-- ============================================================
+local ModCompat = require("utils/mod_compat")
+local BWB_IMMUNE_TAG = "bwb_fungus_immune"
+
+-- 饥饿上限惩罚：BWB 在原版 hunger 上加了 penalty 字段和 SetPenalty/DeltaPenalty 方法
+AddComponentPostInit("hunger", function(self)
+    if not TheWorld.ismastersim or not ModCompat.HasBWB() then return end
+    local inst = self.inst
+    if inst == nil or not inst:HasTag("player") then return end
+    -- 延后一帧：等其他模组(BWB 自己、为爽而虐)的 hunger PostInit 都挂完字段/别名再包
+    inst:DoTaskInTime(0, function()
+        if not inst:IsValid() then return end
+        local hunger = inst.components.hunger
+        -- 没有 BWB 的饥饿惩罚机制就不碰原版 hunger，避免字段/方法不存在时报错
+        if hunger == nil or hunger.penalty == nil or type(hunger.SetPenalty) ~= "function" then return end
+
+        local function IsImmune()
+            return inst:HasTag(BWB_IMMUNE_TAG)
+        end
+        local function GuardSet(orig, field)
+            return function(s, num, ...)
+                if IsImmune() and type(num) == "number" and num > (s[field] or 0) then return end
+                return orig(s, num, ...)
+            end
+        end
+        local function GuardDelta(orig)
+            return function(s, num, ...)
+                if IsImmune() and type(num) == "number" and num > 0 then return end
+                return orig(s, num, ...)
+            end
+        end
+
+        local orig_set = hunger.SetPenalty
+        hunger.SetPenalty = GuardSet(orig_set, "penalty")
+        if type(hunger.DeltaPenalty) == "function" then
+            hunger.DeltaPenalty = GuardDelta(hunger.DeltaPenalty)
+        end
+        -- 为爽而虐的 penalty2hm 入口：BWB 先加载时它别名到 SetPenalty/DeltaPenalty(读写 penalty)，
+        -- 否则操作自己的 penalty2hm 字段；按是否和原 SetPenalty 同一个函数来区分
+        if type(hunger.SetPenalty2hm) == "function" then
+            hunger.SetPenalty2hm = GuardSet(hunger.SetPenalty2hm,
+                hunger.SetPenalty2hm == orig_set and "penalty" or "penalty2hm")
+        end
+        if type(hunger.DeltaPenalty2hm) == "function" then
+            hunger.DeltaPenalty2hm = GuardDelta(hunger.DeltaPenalty2hm)
+        end
+
+        -- 戴着免疫标签期间：已有的惩罚每秒清 0(只清不加，增加已在上面拦截)
+        inst:DoPeriodicTask(1, function()
+            if not inst:IsValid() or not IsImmune() then return end
+            if (hunger.penalty or 0) > 0 then
+                pcall(orig_set, hunger, 0)
+            end
+            if (hunger.penalty2hm or 0) > 0 and type(hunger.SetPenalty2hm) == "function" then
+                pcall(hunger.SetPenalty2hm, hunger, 0)
+            end
+        end)
+    end)
+end)
+
+-- 毒蕈孢子感染：BWB 专属组件 fungusinfection(只挂在玩家身上)
+AddComponentPostInit("fungusinfection", function(self)
+    if not TheWorld.ismastersim or not ModCompat.HasBWB() then return end
+    local inst = self.inst
+    if inst == nil or not inst:HasTag("player") then return end
+    inst:DoTaskInTime(0, function()
+        if not inst:IsValid() then return end
+        local fi = inst.components.fungusinfection
+        if fi == nil then return end
+
+        local function IsImmune()
+            return inst:HasTag(BWB_IMMUNE_TAG)
+        end
+
+        -- 免疫期间不涨感染值：增长率归零 + 拦截正向增量
+        if type(fi.GetFungusInfectionRate) == "function" then
+            local orig = fi.GetFungusInfectionRate
+            fi.GetFungusInfectionRate = function(s, ...)
+                if IsImmune() then return 0 end
+                return orig(s, ...)
+            end
+        end
+        if type(fi.DoDelta) == "function" then
+            local orig = fi.DoDelta
+            fi.DoDelta = function(s, num, ...)
+                if IsImmune() and type(num) == "number" and num > 0 then return end
+                return orig(s, num, ...)
+            end
+        end
+        if type(fi.DeltaMin) == "function" then
+            local orig = fi.DeltaMin
+            fi.DeltaMin = function(s, num, ...)
+                if IsImmune() and type(num) == "number" and num > 0 then return end
+                return orig(s, num, ...)
+            end
+        end
+
+        -- 标签戴上：清掉现有感染并把玩家自身作为强制净化来源(停止 OnUpdate 的感染/深度感染)；
+        -- 标签摘掉：释放该来源。每秒检查一次，同时覆盖戴/摘/读档
+        local forced = false
+        inst:DoPeriodicTask(1, function()
+            if not inst:IsValid() then return end
+            if IsImmune() then
+                if forced then return end
+                forced = true
+                if type(fi.ForceCure) == "function" then
+                    -- ForceCure 生效后 DeltaMin/DoDelta 会直接 return，所以先清深度下限再清当前值
+                    if type(fi.DeltaMin) == "function" and (fi.minfungusinfection or 0) > 0 then
+                        fi:DeltaMin(-(fi.minfungusinfection or 0))
+                    end
+                    if type(fi.DoDelta) == "function" and (fi.fungusinfection or 0) > 0 then
+                        fi:DoDelta(-(fi.fungusinfection or 0))
+                    end
+                    fi:ForceCure(true, inst)
+                end
+                -- ForceCure 后 OnUpdate 不再跑，它挂的吸血/潮湿修正和特效要手动复位
+                if type(fi.KillFX) == "function" then fi:KillFX() end
+                fi.fungusinfectionshowfx = 0
+                fi.lasteventtime = nil
+                local health = inst.components.health
+                if health ~= nil and health.externalabsorbmodifiers ~= nil then
+                    health.externalabsorbmodifiers:SetModifier(inst, 0, "fungusbody")
+                end
+                local moisture = inst.components.moisture
+                if moisture ~= nil and type(moisture.AddRateBonus) == "function" then
+                    moisture:AddRateBonus(inst, 0, "fungusdrying")
+                end
+            elseif forced then
+                forced = false
+                if type(fi.ForceCure) == "function" then
+                    fi:ForceCure(false, inst)
+                end
+            end
+        end)
+    end)
+end)

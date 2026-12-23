@@ -185,6 +185,10 @@ function Devourer:ChangeControlSwitch(key, value)
         self.control_switch[key] = value
         result.reason = self:ChangeExtraDamage()-- 额外伤害
         result.success = result.reason == nil and true or false
+    elseif key == "SpecialAttack" then
+        -- 攻击特效总开关：只记开关值，命中时实时读取
+        self.control_switch[key] = value
+        result.success = true
     elseif key == "DevourerBee" then
         self.control_switch[key] = value
         result.success = true
@@ -322,9 +326,9 @@ function Devourer:GetControlLockReason(key, value)
             if lv < 3 then return lock.NEED_LV3 end
             if not has("voidwalk") then return lock.NEED_TREADWATER end
         elseif value == 2 then
-            -- 地表选踏水：没解锁踏水或没到3级，只要解锁了滑行就自动按滑行处理
-            local can_tread = lv >= 3 and has("treadwater")
-            if not can_tread and not has("glide") then
+            -- 地表选踏水必须满足 3 级+踏水来源；不再放行"自动按滑行处理"的伪档位，
+            -- 否则控制面板/快捷键会在 关闭(1) 与 滑行(3) 之间卡住，关不掉
+            if not (lv >= 3 and has("treadwater")) then
                 if lv < 3 then return lock.NEED_LV3 end
                 return lock.NEED_TREADWATER
             end
@@ -411,21 +415,35 @@ function Devourer:ExecuteControlFunction()
             break
         end
     end
-    
-    -- 切换到下一个可用的选项(跳过未解锁的，最多绕一圈)
-    local next_index = current_index
-    for _ = 1, #options do
-        next_index = next_index % #options + 1
-        if self:IsControlValueAvailable(current_func_key, options[next_index].value) then
+
+    -- 只在「关闭 + 已解锁档位」之间循环；全部未解锁时把原因提示给玩家
+    local next_index = nil
+    local lock_reasons = {}
+    for i = 1, #options do
+        local idx = (current_index - 1 + i) % #options + 1
+        local opt = options[idx]
+        if opt.value ~= current_value and self:IsControlValueAvailable(current_func_key, opt.value) then
+            next_index = idx
             break
         end
-        next_index = current_index
+        local reason = self:GetControlLockReason(current_func_key, opt.value)
+        if reason ~= nil and reason ~= "" then
+            table.insert(lock_reasons, reason)
+        end
+    end
+    if next_index == nil then
+        local reason = #lock_reasons > 0 and table.concat(lock_reasons, "；") or "当前没有可切换的档位"
+        if self.inst.components.talker ~= nil then
+            self.inst.components.talker:Say(reason)
+        end
+        add_utils.debug_print("[Devourer:ExecuteControlFunction] " .. current_func_key .. " 无可切换档位：" .. reason)
+        return { success = false, key = current_func_key, value = current_value, reason = reason }
     end
     local next_value = options[next_index].value
-    
+
     -- 调用SetControl方法执行切换(is_hotkey = true)
     local result = self:SetControl(current_func_key, next_value, nil, true)
-    
+
     add_utils.debug_print("[Devourer:ExecuteControlFunction] 执行功能: " .. current_func_key .. ", 值: " .. current_value .. " -> " .. next_value)
     return result or { success = true, key = current_func_key, value = next_value }
 end

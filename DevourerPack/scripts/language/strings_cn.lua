@@ -19,7 +19,7 @@ STRINGS.DEVOURER_CONTROLS = {
         name = "范围攻击",
         hover = "获取：背包2级，且暗影套装凑满3件(暗夜剑/暗夜甲/骨头盔甲/骨头头盔/暗影香炉/梦魇护符)\n" ..
                 "功能：命中后以目标为圆心3米追加一次暗影范围伤害\n" ..
-                "倍率：3件=武器伤害25%，6件=50%；宝石格放紫宝石再+50%(彩宝石不会随机成紫)，国王魔杖让宝石加成翻倍\n" ..
+                "倍率：3件=武器伤害25%，6件=50%\n" ..
                 "消耗：范围伤害命中额外目标时扣1点精神(只打单一目标不扣)\n" ..
                 "过滤：不打墙、建筑、跟随宠物与能量静电",
         options = {
@@ -33,9 +33,9 @@ STRINGS.DEVOURER_CONTROLS = {
     -- 反伤：关闭/单体/群体/全开
     Reflect = {
         name = "反伤模式",
-        hover = "单体：吞噬饼干切割机帽/荆棘外壳/WX78电气化电路/荆棘茄甲，各+5物理反伤，背包1级即可\n" ..
+        hover = "单体：吞噬饼干切割机帽/荆棘外壳/WX78电气化电路/荆棘茄甲，各+10物理反伤，背包1级即可\n" ..
                 "群体：荆棘光环自动反弹周围敌人，来源饼干切割机帽/荆棘外壳各1点，需背包3级\n" ..
-                "数值：位面反伤来自荆棘茄甲(+5)；另可叠加按攻击者最大生命1%的反射(最低1点，5秒冷却)\n" ..
+                "数值：位面反伤来自荆棘茄甲(+10)；另可叠加按攻击者最大生命1%的反射(最低1点，5秒冷却)\n" ..
                 "群体反伤冷却=4-点数 秒，点数越高反弹越频繁",
         options = {
             { text = "关闭", value = 1 },
@@ -66,7 +66,7 @@ STRINGS.DEVOURER_CONTROLS = {
     TreadWater = {
         name = "水面行走",
         hover = "获取：踏水需背包3级，吞噬刺耳三叉戟/羽毛帆布/珍珠的珍珠(或开裂珍珠)各+1点；滑行只需吞噬霜鳍帽(大霜鲨交易)或小精灵帽(冬季盛宴蜡烛礼物)各+1点，背包1级即可\n" ..
-                "地表档位：关闭 / 踏水 / 滑行；没解锁踏水或背包没到3级时，选踏水会直接切到滑行\n" ..
+                "地表档位：关闭 / 踏水 / 滑行；只提供已解锁的档位，在关闭与已解锁档位之间来回切换；全部未解锁时提示解锁条件\n" ..
                 "踏水：水面行走不再判定溺水；仅在水面/海冰上时饥饿速度变为(7-点数)倍，最低×1；陆地恢复×1\n" ..
                 "滑行：在水面滑行(官方冰面/水花特效)，停下、做动作、被击退会落水；滑行时饥饿速度变为(7-点数)倍，最低×1\n" ..
                 "洞穴档位：关闭 / 开启(虚空行走)；饥饿速度变为(12-点数)倍，最低×1；洞穴内无法滑行\n" ..
@@ -131,7 +131,7 @@ STRINGS.DEVOURER_CONTROLS = {
     KeepTemp = {
         name = "温度调节",
         hover = "获取：背包1级；保温值(kw)与隔热值(kc)由吞噬来源累计\n" ..
-                "来源：暖石/鳞甲/熊皮背心/牛角帽/眼球伞/冰帽/贝雷帽/炽热太阳鱼/冰鲷鱼/WX78冷热电路各+30，兔耳罩/猫帽/冬帽+5，西瓜帽隔热15\n" ..
+                "来源：暖石/鳞甲/熊皮背心/牛角帽/眼球伞/冰帽/贝雷帽/炽热太阳鱼/冰鲷鱼/WX78冷热电路各+30，兔耳罩/猫帽/冬帽+5，西瓜帽隔热15，花衬衫隔热30\n" ..
                 "自动适应：每秒检测体温，低于35℃切保暖、高于35℃切隔热\n" ..
                 "保暖优先/隔热优先：手动固定在某一侧\n" ..
                 "四季套装4件时，保温与隔热全部翻倍",
@@ -162,6 +162,20 @@ STRINGS.DEVOURER_CONTROLS = {
         reason = {
             owner_no_combat = "没有战斗组件，无法使用额外伤害功能",
         }
+    },
+
+    -- 攻击特效：总开关(电击/月灵助攻/深渊召唤/精神吸取)
+    SpecialAttack = {
+        name = "攻击特效",
+        hover = "命中特效总开关，管这些：电击、月灵助攻、深渊召唤、精神吸取\n" ..
+                "关闭后这些都不触发；范围攻击、额外伤害照常\n" ..
+                "各特效自己的开关仍然有效(需两边都开)",
+        options = {
+            { text = "关闭", value = 1 },
+            { text = "开启", value = 2 }
+        },
+        order = 8.5,
+        default = 2  -- 默认开启
     },
 
     -- 杀人蜂开关：开关
@@ -432,9 +446,9 @@ STRINGS.DP_DevourerPack = {
                 "黄宝石·暴击：25%概率打出2倍伤害\n" ..
                 "绿宝石·虹吸毒：按目标最大生命持续掉血，并回同量生命\n" ..
                 "橙宝石·位面：造成 max(15, 攻击力25%) 的位面伤害，无冷却\n" ..
-                "紫宝石·范围：范围攻击倍率再+50%；地图传送不扣紫宝石，并额外减15%消耗\n" ..
+                "紫宝石·传送：地图传送不扣紫宝石，并额外减15%消耗\n" ..
                 "彩宝石·万象：命中后随机切换以上五种效果(不会随机成紫宝石)，每隔一段时间自动换一种\n" ..
-                "国王魔杖(宝石增幅)：以上宝石效果翻倍 —— 紫宝石范围+100%、传送减30%；魔法无边6件另减30%，传送最低30%",
+                "国王魔杖(宝石增幅)：以上宝石效果翻倍 —— 传送减30%；魔法无边6件另减30%，传送最低30%",
         NO_ACTIVE_EFFECTS = "当前无生效效果",
         NO_EXTRA_EFFECTS = "无附加效果",
         CURRENT = "当前：%d / %d",
@@ -511,6 +525,9 @@ STRINGS.DP_DevourerPack = {
     },
     MOD = {
         MEDAL = "能力勋章",
+        bwb = "深埋之下",
+        legion = "棱镜",
+        um = "永不妥协",
     },
     EVENT = {
         YOTP = "猪王之年",
@@ -586,6 +603,7 @@ STRINGS.DP_DevourerPack = {
         shadow_aoe = "范围伤害+%d%%",
         bloodsucking_mult = "吸血倍率x%g",
         fixed_bloodsucking = "固定吸血+%d",
+        sanitysucking = "精神吸取+%g/击",
         batdisguise = "蝙蝠伪装",
         rocky_block_sound = "格挡音效",
         health_absor = "额外减伤+%d%%",
@@ -673,6 +691,7 @@ STRINGS.DP_DevourerPack = {
         luck = "幸运值+%s",
         badluck = "霉运值+%s",
         dp_spore_immunity = "孢子腐烂免疫",
+        bwb_fungus_immune = "毒蕈免疫(深埋之下)",
         devourer_pack_willow_ember = "余烬背包", 
 
         
@@ -726,12 +745,16 @@ STRINGS.DP_DevourerPack = {
         skeleton = "骸骨之伤",
 
         -- 勋章兼容
-        chaos_damage = "混沌伤害",
-        chaos_defense = "混沌防御",
-        chaos_bonus = "混沌倍率+%g",
+        chaos_damage = "混沌伤害(能力勋章)",
+        chaos_defense = "混沌防御(能力勋章)",
+        chaos_bonus = "混沌倍率+%g(能力勋章)",
 
         -- 棱镜兼容
-        siv_blood_l_reducer = "窃血抵抗+%g%%",
+        siv_blood_l_reducer = "窃血抵抗+%g%%(棱镜)",
+
+        -- 橄榄球套装 / 猪屋
+        football_suit = "新手上路",
+        pighouse_regen = "猪人回血翻倍",
 
 
         recipe1 = "科学机器",
@@ -784,7 +807,8 @@ STRINGS.DP_DevourerPack.TURRET_BROKEN_DEPLOY_TIME = "战损修复中，还需要
 STRINGS.DP_DevourerPack.TURRET_TIME_FMT = "%d分%d秒"
 STRINGS.DP_DevourerPack.TURRET_TIME_FMT_SEC = "%d秒"
 STRINGS.DP_DevourerPack.TURRET_FULL = "炮塔这项强化已经到上限了"
-STRINGS.DP_DevourerPack.TURRET_NEED_TURRET = "（需吞噬眼球炮塔）" -- 没绑炮塔时接在吞噬效果后面的短提示
+STRINGS.DP_DevourerPack.TURRET_NEED_TURRET = "（需先吞噬炮塔）" -- 没绑炮塔时接在炮塔效果词条后面的短提示
+STRINGS.DP_DevourerPack.TURRET_HINT_SEP = "，" -- 普通背包效果与"炮塔词条（需先吞噬炮塔）"之间的分隔
 STRINGS.DP_DevourerPack.TURRET_UPGRADE = "炮塔强化：%s"
 STRINGS.DP_DevourerPack.TURRET_CRYSTALEYE = "炮塔获得降温领域：范围内的温度被压低"
 STRINGS.DP_DevourerPack.TURRET_HEAT = "炮塔获得升温领域：范围内的温度被抬高"
@@ -808,7 +832,7 @@ STRINGS.DP_DevourerPack.TURRET_DELTA = {
     lure_guard = "防食人花",
     ice_lv = "防结冰",
     acid_lv = "防雨罩",
-    smog_guard = "防烟",
+    smog_guard = "防烟(永不妥协)",
     quake_lv = "防陷坑",
     cavequake_lv = "防震",
     bigquake_lv = "抗震",
@@ -835,7 +859,7 @@ STRINGS.DP_DevourerPack.TURRET_EFFECT_CAVEQUAKE = "炮塔：地下小地震碎�
 STRINGS.DP_DevourerPack.TURRET_EFFECT_BIGQUAKE = "炮塔：地下大地震落石不落入领域(含小地震)"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_METEOR = "炮塔：可防流星雨"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_LURE = "炮塔：领域内不生成食人花与眼球草"
-STRINGS.DP_DevourerPack.TURRET_EFFECT_ORIGINTREE = "炮塔：领域内免疫时空塌陷(需能力勋章)"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_ORIGINTREE = "炮塔：领域内免疫时空塌陷(能力勋章)"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_ACID = "炮塔：防雨、防酸雨，青蛙雨不落入领域"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_FARM = "炮塔：农活等级+1"
 STRINGS.DP_DevourerPack.TURRET_EFFECT_FARM_2 = "炮塔：农活等级+2"
@@ -846,11 +870,11 @@ STRINGS.DP_DevourerPack.TURRET_EFFECT_SANREGEN_BIG = "炮塔：每秒回精神+0
 STRINGS.DP_DevourerPack.TURRET_EFFECT_PEARL = "炮塔：每秒回血+0.05、回精神+0.05；治疗光环同时每秒恢复生命上限(黑血)0.1%"
 
 -- 只有装了「永不妥协」才显示的炮塔附加说明(沙尘暴那条是官方天气，始终显示)
-STRINGS.DP_DevourerPack.TURRET_EFFECT_ROD_UM = "炮塔：避雷 2 级时，领域内不生成雷暴闪电团"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_ROD_UM = "炮塔：避雷 2 级时，领域内不生成雷暴闪电团(永不妥协)"
 -- 基础那条(TURRET_EFFECT_HEAT/ROD)已经写了官方效果，这里只补永不妥协独有的部分，避免面板两行重复
-STRINGS.DP_DevourerPack.TURRET_EFFECT_HEAT_UM = "炮塔：不生成雪堆并免疫暴风雪"
-STRINGS.DP_DevourerPack.TURRET_EFFECT_QUAKE_UM = "炮塔：领域内无视沙尘暴"
-STRINGS.DP_DevourerPack.TURRET_EFFECT_SMOG_UM = "炮塔：领域内不允许烟雾存在(烟雾会压低生命上限)"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_HEAT_UM = "炮塔：不生成雪堆并免疫暴风雪(永不妥协)"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_QUAKE_UM = "炮塔：领域内无视沙尘暴(永不妥协)"
+STRINGS.DP_DevourerPack.TURRET_EFFECT_SMOG_UM = "炮塔：防烟(永不妥协)，领域内不允许烟雾存在(烟雾会压低生命上限)"
 -- 吞噬后气泡里的那行数值(键名见 components/devourer_turret_data.lua 的 GetLevelsText)
 STRINGS.DP_DevourerPack.TURRET_L_DMG = "攻击 %d"
 STRINGS.DP_DevourerPack.TURRET_L_HP = "生命 %d"
@@ -870,7 +894,7 @@ STRINGS.DP_DevourerPack.TURRET_L_METEOR = "防流星"
 STRINGS.DP_DevourerPack.TURRET_L_ICE = "防结冰"
 STRINGS.DP_DevourerPack.TURRET_L_ACID = "防雨罩"
 STRINGS.DP_DevourerPack.TURRET_L_FARM = "农活"
-STRINGS.DP_DevourerPack.TURRET_L_SMOG = "防烟"
+STRINGS.DP_DevourerPack.TURRET_L_SMOG = "防烟(永不妥协)"
 STRINGS.DP_DevourerPack.TURRET_L_LURE = "防食人花"
 STRINGS.DP_DevourerPack.TURRET_L_HPREGEN = "生命光环"
 STRINGS.DP_DevourerPack.TURRET_L_SANREGEN = "精神光环"

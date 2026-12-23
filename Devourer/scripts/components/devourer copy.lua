@@ -1,0 +1,3830 @@
+-- local containers = require("containers")
+-- -- local devourer_body_upgrade = TUNING.DEVOURER_BODY_UPGRADE
+-- local devourer_configs = require('devourer_configs')
+-- local devourer_utils = require('devourer_utils')
+-- -- local GetPrefab = require("scp_utils/getprefab")
+-- local RESISTANCES =
+-- {
+--     "_combat",
+--     "explosive",
+--     "quakedebris",
+--     "lunarhaildebris",
+--     "caveindebris",
+--     "trapdamage",
+-- }
+-- local treadwater_hungerrate = 12
+-- local voidwalk_hungerrate = 12
+-- -- local function GetBaseLevel()
+-- --     local recipe_type = TUNING.RECIPE_DIFFICULTY
+-- --     local levelnum = 1
+-- --     if recipe_type == "normal" then
+-- --         levelnum = 2
+-- --     elseif recipe_type == "hard" then
+-- --         levelnum = 3
+-- --     end
+-- --     return levelnum
+-- -- end
+-- local chaos_damage_mult = 3
+
+-- local function HasComponentCanAdd(inst, compname)
+--     -- 先检查已添加
+--     if inst.components[compname] then return true end
+
+--     -- 尝试添加（临时的），并检测
+--     local ok = pcall(function()
+--         inst:AddComponent(compname)
+--     end)
+--     -- 无论成败都删掉
+--     if ok then
+--         -- -- 如果没抛错，说明组件有效，立即移除，避免带来副作用
+--         inst:RemoveComponent(compname)
+--         return true
+--     else
+--         -- 添加失败
+--         return false
+--     end
+-- end
+-- -- 二分递减法，逐级递减
+-- local function Get_Reduce(n)
+--     return 2 - 0.5^(n-1)
+-- end
+-- local function CheckCooldown(self, type)
+--     local now = GetStaticTime() or GetTime()  -- 优先使用静态时间
+--     local cooldown_timer = self._cooldown_timers[type]
+--     local last_time = cooldown_timer.last_time or 0
+--     local cooldown = cooldown_timer.cooldown or 10
+    
+--     -- 精确到小数点后2位比较
+--     return now - last_time >= cooldown - 0.01, now
+-- end
+
+-- -- 铥矿头免疫伤害功能（原版5秒冷却，这里增加，因为有骨头盔甲配合的）
+-- local function CreatePseudoInvincibilitySystem(self, owner)
+--     local inst = self.inst
+--     -- 参数说明：
+--     -- inst: 装备实体
+--     -- owner: 装备持有者（玩家）
+
+--     -- 默认配置（可覆盖）
+--     local config = {
+--         proc_chance = 0.2,                  -- 触发概率 (20%)
+--         duration = 3,                       -- 免伤持续时间 (秒)
+--         cooldown = 25,                      -- 冷却时间 (秒)
+--         fx_prefab = "forcefieldfx",         -- 力场特效Prefab名
+--         fx_offset = Vector3(0, 0.2, 0),     -- 特效位置偏移
+--         sanity_cost_ratio = 0.5,            -- 伤害转精神值扣除的比例 (50%)
+--     }
+
+--     -- 内部状态
+--     local _state = {
+--         fx = nil,       -- 特效实例
+--         task = nil,     -- 计时器任务
+--         is_active = false,
+--     }
+    
+--     -- 关闭伪免疫
+--     local function Deactivate()
+--         if not _state.is_active then return end
+--         _state.is_active = false
+--         -- 1. 移除特效
+--         if _state.fx ~= nil then
+--             _state.fx:Remove()
+--             _state.fx = nil
+--         end
+--         -- 2. 恢复默认护甲
+--         if inst.components.armor ~= nil then
+--             local defense = math.min(self.stats.defense or 0, TUNING.DEVOURER_BODY_EFFECT.DEFENSE)
+--             inst.components.armor:SetAbsorption(defense)
+--             inst.components.armor.ontakedamage = nil
+--         end
+--         -- 3. 进入冷却
+--         _state.task = inst:DoTaskInTime(config.cooldown, function()
+--             _state.task = nil
+--         end)
+--     end
+
+--     -- 激活伪免疫
+--     local function Activate()
+--         -- devourer_utils.debug_print("Activate")
+--         if _state.is_active then return end
+--         if owner == nil or (owner.components.health and owner.components.health:IsDead()) then return end
+--         _state.is_active = true
+
+--         -- 1. 生成力场特效
+--         if _state.fx ~= nil then
+--             _state.fx:Remove()
+--         end
+--         _state.fx = SpawnPrefab(config.fx_prefab)
+--         _state.fx.entity:SetParent(owner.entity)
+--         _state.fx.Transform:SetPosition(config.fx_offset:Get())
+
+--         -- 2. 设置100%免伤
+--         if inst.components.armor == nil then
+--             inst:AddComponent("armor")
+--         end
+--         inst.components.armor:SetAbsorption(1.0)  -- 100%吸收
+
+--         -- 3. 伤害转精神值扣除
+--         inst.components.armor.ontakedamage = function(_, damage_amount)
+--             local defense = math.min(self.stats.defense or 0, TUNING.DEVOURER_BODY_EFFECT.DEFENSE)
+--             if owner == nil or (owner.components.health and owner.components.health:IsDead()) then return end
+--             if owner.components.sanity ~= nil and defense < 1 then
+--                 local cost_ratio = config.sanity_cost_ratio or 0.5
+--                 if defense > 0.95 then
+--                     cost_ratio = (1 - defense) * 10  -- 超过95%防御，免伤率越高，扣除精神值越少,96为0.4,97为0.3,98为0.2,99为0.1
+--                 end
+--                 owner.components.sanity:DoDelta(-damage_amount * cost_ratio)
+--             end
+--         end
+
+--         -- 4. 定时结束
+--         _state.task = inst:DoTaskInTime(config.duration, Deactivate)
+--     end
+
+--     -- 外部调用接口
+--     return {
+--         TryActivate = function(attack_data)
+--             if _state.task == nil and not attack_data.redirected then
+--                 if math.random() < config.proc_chance then
+--                     Activate()
+--                 end
+--             end
+--         end,
+--         ForceDeactivate = Deactivate,
+--         IsActive = function() return _state.is_active end,
+--     }
+-- end
+
+-- -- 骨头头盔免疫伤害功能
+-- local function SetupResistanceSystem(inst)
+--     -- devourer_utils.debug_print("SetupResistanceSystem")
+    
+--     -- 确保组件存在
+--     if not inst.components.resistance then
+--         inst:AddComponent("resistance")
+--     end
+--     if not inst.components.cooldown then
+--         inst:AddComponent("cooldown")
+--     end
+--     -- 默认配置（可覆盖）
+--     local config = {
+--         duration = 10 * FRAMES,             -- 护盾持续时间
+--         cooldown = 20,                      -- 冷却时间 (秒)
+--         variations = 3,                      -- 护盾变体数量
+--         shield_cd = 1.2                     -- 主护盾冷却（秒）
+--     }
+--     -- 设置全局冷却时间
+--     inst.components.cooldown.cooldown_duration = config.cooldown
+
+--     -- 选择护盾类型的本地函数
+--     local function PickShield()
+--         local t = GetTime()
+--         local flipoffset = math.random() < .5 and config.variations or 0
+
+--         -- 类型3是主护盾
+--         local dt = t - inst.lastmainshield
+--         if dt >= config.shield_cd then
+--             inst.lastmainshield = t
+--             return flipoffset + 3
+--         end
+
+--         local rnd = math.random()
+--         if rnd < dt / config.shield_cd then
+--             inst.lastmainshield = t
+--             return flipoffset + 3
+--         end
+
+--         return flipoffset + (rnd < dt / (config.shield_cd * 2) + .5 and 2 or 1)
+--     end
+
+--     -- 护盾结束时的处理
+--     local function OnShieldOver(originalCallback)
+--         -- devourer_utils.debug_print("OnShieldOver")
+--         if inst and inst.task then
+--             inst.task:Cancel()
+--             inst.task = nil
+--         end
+        
+--         -- 移除所有抵抗类型
+--         for _, resistanceType in ipairs(RESISTANCES) do
+--             inst.components.resistance:RemoveResistance(resistanceType)
+--         end
+        
+--         -- 恢复原来的伤害抵抗回调
+--         if originalCallback then
+--             inst.components.resistance:SetOnResistDamageFn(originalCallback)
+--         end
+--     end
+
+--     -- 当抵抗伤害时生成特效
+--     local function OnResistDamage(inst)
+--         -- 冷却状态检查
+--         if inst.components.cooldown:IsCharging() then
+--             return
+--         end
+        
+--         local owner = inst.components.inventoryitem:GetGrandOwner() or inst
+--         local shieldType = PickShield()
+--         local fx = SpawnPrefab("shadow_shield"..tostring(shieldType))
+--         fx.entity:SetParent(owner.entity)
+
+--         if inst and inst.task then
+--             inst.task:Cancel()
+--             inst.task = nil
+--         end
+--         inst.task = inst:DoTaskInTime(config.duration, OnShieldOver, OnResistDamage)
+--         inst.components.resistance:SetOnResistDamageFn(nil)
+        
+--         -- 启动冷却
+--         inst.components.cooldown:StartCharging()
+--     end
+
+--     -- 判断是否应该抵抗伤害(没日志)
+--     local function ShouldResistFn(inst)
+--         if not inst.components.equippable then
+--             inst:AddComponent("equippable")
+--         end
+--         if not (inst.components.equippable and inst.components.equippable.IsEquipped and inst.components.equippable:IsEquipped()) then
+--             return false
+--         end
+        
+--         local owner = inst.components.inventoryitem.owner
+--         return owner ~= nil and not (owner.components.inventory and owner.components.inventory:EquipHasTag("forcefield"))
+--     end
+
+--     -- 充能完成时的回调
+--     local function OnChargedFn(inst)
+--         if inst and inst.task then
+--             inst.task:Cancel()
+--             inst.task = nil
+--         end
+        
+--         -- 设置抵抗伤害回调
+--         inst.components.resistance:SetOnResistDamageFn(OnResistDamage)
+        
+--         -- 添加所有抵抗类型
+--         for _, resistanceType in ipairs(RESISTANCES) do
+--             inst.components.resistance:AddResistance(resistanceType)
+--         end
+--     end
+
+--      -- 初始化
+--      inst.lastmainshield = 0
+--      inst.components.resistance:SetShouldResistFn(ShouldResistFn)
+--      inst.components.resistance:SetOnResistDamageFn(OnResistDamage)
+ 
+--      return {
+--          OnChargedFn = OnChargedFn,
+--          OnResistDamage = OnResistDamage,
+--          ShouldResistFn = ShouldResistFn
+--      }
+-- end
+
+-- -- 温度调节
+-- local function change_back_for_temperature(inst)
+-- 	inst:RemoveComponent("insulator")
+-- end
+-- local function set_winter(self, inst, double)
+--     if not inst then
+--         inst = self.inst
+--     end
+-- 	if inst and not inst.components.insulator then
+-- 		inst:AddComponent("insulator")
+-- 	end
+--     if self.stats.kw > 0 then
+--         local temperature = self.stats.kw
+--         if double then
+--             temperature = temperature * 2
+--         end
+--         inst.components.insulator:SetInsulation(temperature)
+--         inst.components.insulator:SetWinter()
+--     else
+--         change_back_for_temperature(inst)
+--     end
+-- end
+-- local function set_summer(self, inst, double)
+--     if not inst then
+--         inst = self.inst
+--     end
+-- 	if inst and not inst.components.insulator then
+-- 		inst:AddComponent("insulator")
+-- 	end
+--     if self.stats.kc > 0 then 
+--         local temperature = self.stats.kc
+--         if double then
+--             temperature = temperature * 2
+--         end
+--         inst.components.insulator:SetInsulation(temperature)
+--         inst.components.insulator:SetSummer()
+--     else
+--         change_back_for_temperature(inst)
+--     end
+-- end
+-- local function monitor_temperature(self, owner)
+--     if not owner.components.temperature then return end
+--     local inst = self.inst
+--     if inst and inst.monitor_temperature_task then
+--         inst.monitor_temperature_task:Cancel()
+--         inst.monitor_temperature_task = nil
+--     end
+--     local double = false
+--     if self:CheckSuit("season") then
+--         double = true  -- 四季Boss套装效果：保温/隔热效果翻倍
+--     end
+--     if self.control_switch.keep_temp == 0 then -- 自动变化
+--         inst.monitor_temperature_task = inst:DoPeriodicTask(1, function()
+--             local owner_temp = owner.components.temperature and owner.components.temperature.GetCurrent and owner.components.temperature:GetCurrent()
+            
+--             if owner_temp and owner_temp < 35 then
+--                 set_winter(self, inst, double)  -- self 是 Devourer 组件，inst 是背包实体
+--             elseif owner_temp and owner_temp > 35 then
+--                 set_summer(self, inst, double)
+--             elseif owner_temp then
+--                 change_back_for_temperature(inst)
+--             end
+--         end, 0)
+--     elseif self.control_switch.keep_temp == 1 then
+--         set_winter(self, inst, double)  -- 保温
+--     elseif self.control_switch.keep_temp == 2 then
+--         set_summer(self, inst, double)  -- 隔热
+--     end
+-- end
+-- local function stop_monitor_temperature(inst)
+--     if inst and inst.monitor_temperature_task then 
+--         inst.monitor_temperature_task:Cancel()
+--         inst.monitor_temperature_task = nil
+--         change_back_for_temperature(inst)
+--     end
+-- end
+
+-- -- 虚灵跟随攻击
+-- local function activate_alterguardian(inst, owner)
+--     if inst._is_active then return end
+--     inst._is_active = true
+-- end
+-- local function deactivate_alterguardian(inst, owner)
+--     if not inst._is_active then return end
+--     inst._is_active = false
+-- end
+-- local function on_sanity_change(inst, owner)
+--     local sanity = owner.components.sanity ~= nil and owner.components.sanity:GetPercentWithPenalty() or 0
+--     if sanity > TUNING.SANITY_BECOME_ENLIGHTENED_THRESH then
+--         activate_alterguardian(inst, owner) -- 高精神值激活
+--     else
+--         deactivate_alterguardian(inst, owner) -- 低精神值停用
+--     end
+-- end
+-- local function spawn_gestalt(self, owner, target)
+--     local inst = self and self.inst
+--     if not self or not inst or not inst._is_active then return end
+--     if owner == nil or (owner.components.health and owner.components.health:IsDead()) then return end
+--     if not target or target == owner or not target:IsValid() or 
+--        (target.components.health and target.components.health:IsDead()) or
+--        target:HasTag("structure") or target:HasTag("wall") then
+--         return
+--     end
+--     -- 设置冷却
+--     inst._is_active = false
+--     inst:DoTaskInTime(1, function() 
+--         inst._is_active = true
+--     end)
+--     -- 生成虚灵
+--     local gestalt = SpawnPrefab("alterguardianhat_projectile")
+--     local x, y, z = target.Transform:GetWorldPosition()
+--     local r = GetRandomMinMax(3, 5)
+--     local delta_angle = GetRandomMinMax(-90, 90)
+--     local angle = (owner:GetAngleToPoint(x, y, z) + delta_angle) * DEGREES
+--     gestalt.Transform:SetPosition(x + r * math.cos(angle), y, z + r * -math.sin(angle))
+--     gestalt:ForceFacePoint(x, y, z)
+--     gestalt:SetTargetPosition(Vector3(x, y, z))
+    
+--     -- 设置跟随
+--     if gestalt.components.follower then
+--         gestalt.components.follower:SetLeader(owner)
+--     end
+--     -- 月灵伤害计算（完全保留官方公式，仅替换格子相关参数）
+--     local lunarseedscount = self.stats and self.stats.lunar or 0
+--     if lunarseedscount > 0 then
+--         local conversioncount = TUNING.ALTERGUARDIANHAT_SEEDCOUNT_FOR_FULL_PLANAR_CONVERSION or 3
+--         local max_slots = self.upgrade_effects.lunar_seed.max or 5
+        
+--         -- 完全保留官方计算公式
+--         local lunarseedplanarconversionmult = (math.min(lunarseedscount, conversioncount) / conversioncount) * (TUNING.ALTERGUARDIANHAT_MAX_PLANAR_CONVERSION or 0.25)
+--         local lunarseedbonusbasephysicaldamage = (math.max(lunarseedscount - conversioncount, 0) / (max_slots - conversioncount)) * TUNING.ALTERGUARDIANHAT_SEEDCOUNT_EXTRA_DAMAGE_MAX
+
+--         local physicaldamage = gestalt.components.combat.defaultdamage + lunarseedbonusbasephysicaldamage
+--         local planardamage = physicaldamage * lunarseedplanarconversionmult
+--         physicaldamage = physicaldamage * (1 - lunarseedplanarconversionmult)
+        
+--         gestalt.components.combat:SetDefaultDamage(physicaldamage)
+--         if planardamage > 0 then
+--             if not gestalt.components.planardamage then
+--                 gestalt:AddComponent("planardamage")
+--             end
+--             gestalt.components.planardamage:SetBaseDamage(planardamage)
+--         end
+--     end
+
+--     -- 消耗Sanity
+--     if owner.components.sanity then
+--         owner.components.sanity:DoDelta(-1, true)
+--     end
+-- end
+-- local function AoeReflect(owner, data, self)
+--     local inst = self and self.inst
+--     if self:CheckControlSwitch("reflect", 2) and not inst.aoe_refl and data ~= nil and not data.redirected then
+--         local aoe_refl = (self._cooldown_timers.aoereflect or 4) - self.stats.aoereflect
+--         inst.aoe_refl = true -- 立即标记冷却状态
+--         inst:DoTaskInTime(aoe_refl, function()
+--             inst.aoe_refl = nil
+--         end) -- 延迟重置
+--         SpawnPrefab("bramblefx_armor"):SetFXOwner(owner)-- 设置aoe特效，官方特效，官方实现了特效对应的伤害处理
+--         if owner.SoundEmitter ~= nil then   -- 播放音效
+--             owner.SoundEmitter:PlaySound("dontstarve/common/together/armor/cactus")
+--         end
+--     end
+-- end
+-- -- 发光
+-- local function create_light(self, owner)
+--     local inst = self.inst
+--     if not inst._light and owner then
+--         inst._light = SpawnPrefab("alterguardianhatlight") -- 使用游戏内预设光源
+--         inst._light.entity:SetParent(owner.entity)
+--         inst._light.Light:SetColour(180/255, 195/255, 150/255) -- 固定为矿工帽颜色
+--         -- 调整光照范围
+--         inst._light.Light:SetRadius(self.stats.light)  -- 数值越大，光照范围越广
+--     end
+-- end
+-- local function remove_light(inst, owner)
+--     if inst and inst._light ~= nil then
+--         inst._light:Remove()
+--         inst._light = nil
+--     end
+-- end
+-- local function devourer_nightvision(inst, owner)
+--     if not inst:HasTag("nightvision") then
+--         inst:AddTag("nightvision")
+--     end
+--     -- 刷新装备
+--     local slot = inst.components.equippable.equipslot
+--     owner:PushEvent("unequip", {item=inst,eslot=slot})
+--     owner:PushEvent('equip', {item=inst,eslot=slot,no_animation=true})
+-- end
+
+-- local function remove_nightvision(inst, owner, push)
+--     if inst:HasTag("nightvision") then
+--         inst:RemoveTag("nightvision")
+--     end
+--     if push then
+--         -- 刷新装备
+--         local slot = inst.components.equippable.equipslot
+--         owner:PushEvent("unequip", {item=inst,eslot=slot})
+--         owner:PushEvent('equip', {item=inst,eslot=slot,no_animation=true})
+--     end
+-- end
+
+-- local function RemoveMonkeyCurse(owner)
+--     -- 1. 强制解除诅咒状态（服务端执行）
+--     if owner.components.cursable and TheWorld.ismastersim then
+--         owner.components.cursable:RemoveCurse("MONKEY", 999) -- 超大数字，用来强制恢复
+--     end
+-- end
+
+-- local function FilterStatsByLevel(base_lv, stats, level_up)
+--     -- 根据 base_lv 决定保留哪些效果
+--     if base_lv == 1 then
+--         -- 只保留 lv1 的效果，其他设为 nil
+--         for effect, _ in pairs(stats) do
+--             if not level_up.lv1.effect[effect] then
+--                 stats[effect] = nil
+--             end
+--         end
+--     elseif base_lv == 2 then
+--         -- 保留 lv1 和 lv2 的效果，其他设为 nil
+--         local valid_effects = {}
+--         for effect, _ in pairs(level_up.lv1.effect) do
+--             valid_effects[effect] = true
+--         end
+--         for effect, _ in pairs(level_up.lv2.effect) do
+--             valid_effects[effect] = true
+--         end
+
+--         for effect, _ in pairs(stats) do
+--             if not valid_effects[effect] then
+--                 stats[effect] = nil
+--             end
+--         end
+--     end
+--     return stats
+-- end
+
+-- local function BuildEffectMessage(self, numeric_totals, boolean_effects, current_lv)
+--     local effects_by_level = { [1] = {}, [2] = {}, [3] = {} }
+    
+--     -- 合并处理数值和布尔效果
+--     local function ProcessEffect(stat, formatted_str)
+--         local effect_level
+--         if devourer_configs.level_up.lv1.effect[stat] then
+--             effect_level = 1
+--         elseif devourer_configs.level_up.lv2.effect[stat] then
+--             effect_level = 2
+--         else
+--             effect_level = 3
+--         end
+--         table.insert(effects_by_level[effect_level], formatted_str)
+--     end
+
+--     -- 处理数值效果
+--     for stat, total in pairs(numeric_totals) do
+--         if STRINGS.DP_DEVOURER_HAND.EFFECTS[stat] and total > 0 then
+--             local display_value = devourer_configs.percent_effects[stat] and (total * 100) or total
+--             if stat == "aoereflect" then
+--                 display_value = self._cooldown_timers.aoereflect - total
+--             end
+--             local formatted_str
+            
+--             -- 套装效果特殊处理
+--             if devourer_configs.suits[stat] then
+--                 local suit_cur = self.stats[stat] or 0
+--                 if suit_cur > 0 then
+--                     formatted_str = string.format("%s%d/%d", STRINGS.DP_DEVOURER_HAND.EFFECTS[stat], suit_cur, devourer_configs.suits[stat])
+--                 else
+--                     formatted_str = STRINGS.DP_DEVOURER_HAND.EFFECTS[stat]..STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG.SUIT_UNLOCK
+--                 end
+--             else
+--                 formatted_str = string.format(STRINGS.DP_DEVOURER_HAND.EFFECTS[stat], display_value)
+--             end
+            
+--             ProcessEffect(stat, formatted_str)
+--         end
+--     end
+
+--     -- 处理布尔效果
+--     for stat, effect_str in pairs(boolean_effects) do
+--         ProcessEffect(stat, effect_str)
+--     end
+
+--     -- 构建分组消息
+--     local lines = {}
+    
+--     -- 1级效果（始终显示）
+--     if #effects_by_level[1] > 0 then
+--         table.insert(lines, STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG.LV1_ACTIVE)
+--         table.insert(lines, table.concat(effects_by_level[1], ", "))
+--     end
+    
+--     -- 2级效果（动态标题）
+--     if #effects_by_level[2] > 0 then
+--         local header = (current_lv >= 2) and STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG.LV2_ACTIVE or STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG.LV2_LOCKED
+--         table.insert(lines, header)
+--         table.insert(lines, table.concat(effects_by_level[2], ", "))
+--     end
+    
+--     -- 3级效果（动态标题）
+--     if #effects_by_level[3] > 0 then
+--         local header = (current_lv >= 3) and STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG.LV3_ACTIVE or STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG.LV3_LOCKED
+--         table.insert(lines, header)
+--         table.insert(lines, table.concat(effects_by_level[3], ", "))
+--     end
+
+--     -- 处理无效果情况
+--     return #lines > 0 and 
+--         STRINGS.DP_DEVOURER_HAND.MOONROCK_CHECK.."\n"..table.concat(lines, "\n") or
+--         STRINGS.DP_DEVOURER_HAND.MOONROCK_CHECK.."\n"..STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG.NO_ACTIVE_EFFECTS
+-- end
+
+-- local function ModCompat(container, widget)
+-- 	--remove them from read only so that we can update them
+-- 	removesetter(container, "widget")
+-- 	removesetter(container, "numslots")
+
+-- 	container.widget = widget
+-- 	container.numslots = widget.slotpos ~= nil and #widget.slotpos or 0
+-- 	container.inst.replica.devourer:UpdateWidget()
+
+-- 	--make them read only again after update
+-- 	makereadonly(container, "widget")
+-- 	makereadonly(container, "numslots")
+-- end
+
+-- local function GetOffset(slotpos, blv, sep)
+-- 	--local SEP = issidewidget and 75 or 80
+-- 	local mid_pt = -(slotpos[1] + slotpos[#slotpos]) / 2
+
+-- 	local wide_original = (blv.x - 1) * sep.x
+-- 	local wide_now = slotpos[#slotpos].x - slotpos[1].x
+-- 	local hight_original = (blv.y - 1) * sep.y
+-- 	local hight_now = slotpos[1].y - slotpos[#slotpos].y
+
+-- 	local scale = Vector3(1,1)
+-- 	if wide_now > 0 and wide_original > 0 then
+-- 		scale.x = RoundBiasedDown((wide_original / wide_now), 2)
+-- 	end
+-- 	if hight_now > 0 and hight_original > 0 then
+-- 		scale.y = RoundBiasedDown((hight_original / hight_now), 2)
+-- 	end
+
+-- 	return mid_pt, scale
+-- end
+
+-- local Devourer = Class(function(self, inst)
+--     self.inst = inst
+--     self:OnInit()
+-- end, nil, {})
+
+-- -- 初始化方法
+-- function Devourer:OnInit()
+--     self.stats = { }
+-- 	self.packlv = Vector3(1, 1, 1)
+--     self.upgrade_effects = devourer_utils.deepcopy(devourer_configs.upgrade_effects)
+--     self._allowed_effects = {
+--         [1] = devourer_utils.ShallowCopy(devourer_configs.level_up.lv1.effect),
+--         [2] = devourer_utils.MergeTables(devourer_configs.level_up.lv1.effect, devourer_configs.level_up.lv2.effect)
+--     }
+--     self._cooldown_timers = {
+--         gold = {
+--             last_time = 0,
+--             cooldown = 10,
+--         },
+--         moonrock = {
+--             last_time = 0,
+--             cooldown = 10,
+--         },
+--         aoereflect = 4, -- AOE反射冷却时间（秒,实际使用应该是这个数字-stats.aoereflect秒）
+--         extradamage = {
+--             all = 0.3,
+--             pre = 5
+--         },
+--     }
+--     self.key_bind_fun = "AreaAttack" -- 默认绑定范围攻击
+--     self.mod = {
+--         medal = HasComponentCanAdd(self.inst, "medal_chaosdamage") 
+--     }
+--     self.event = {
+--         YOTP = IsSpecialEventActive(SPECIAL_EVENTS.YOTP),  -- 是否开启猪王年
+--         YOTR = IsSpecialEventActive(SPECIAL_EVENTS.YOTR),  -- 是否开启兔人年
+--         CARNIVAL = IsSpecialEventActive(SPECIAL_EVENTS.CARNIVAL),  -- 是否开启盛夏鸦年华
+--         HALLOWED_NIGHTS = IsSpecialEventActive(SPECIAL_EVENTS.YOTP),  -- 是否开启万圣节
+--         WINTERS_FEAST = IsSpecialEventActive(SPECIAL_EVENTS.YOTP),  -- 是否开启冬季盛宴
+--     }
+--     self.tags = {}
+
+--     self.PLAYER = {}
+    
+--     self.pigKillCount = 0
+--     self.pig = nil
+--     self.pig_health = nil
+--     self.pig_max_health = TUNING.DEVOURER_PIG.HEALTH
+--     self.pig_health_regen_task = nil
+    
+--     self.pig_hat = nil  -- 存储猪的头盔数据
+--     self.spawntask = nil
+--     self._onpigdeath = function(pig, data) self:PigDeath() end
+--     self._onpigkilled = function(pig, data) self:PigKilled(pig, data) end
+--     self.pig_level_up_monster = {
+--         moose = 0,
+--         dragonfly = 0,
+--         bearger = 0,
+--         deerclops = 0,
+--     }
+--     self.control_switch = {
+--         area_attack = true,  -- 是否开启范围攻击
+--         reflect = 2,  -- 是否开启反伤（0:关闭, 1:单体, 2: AOE）
+--         sanity_status = 0,  -- 精神状态（0:正常, 1:启迪, 2:0精神）
+--         tread_water = false,  -- 是否开启踏水/虚空行走
+--         light = 0,  -- 光照状态（0:关闭, 1:开启, 2:开启且夜视）
+--         pig_summon = false,  -- 是否开启猪人召唤
+--         extra_damage = 2,  -- 0:关闭, 1:开启, 2:开启且电击buff
+--         keep_temp = 0,  -- 是否保持温度,0自动变化，1保温，2隔热
+--         devourer_bee = true,  -- 杀人蜂巢不主动攻击，采摘蜂箱不受伤害
+--     }
+--     -- self._onpigonhitother = function(pig, data) self:OnPigHitOther(pig, data) end
+--     -- self._onattacked = function(pig, data) self:OnPigAttacked(pig, data) end
+-- end
+
+-- function Devourer:GetLevel(count)
+--     if count <= TUNING.DEVOURER_PIG.LEVEL_EXP then
+--         devourer_utils.debug_print(string.format("GetLevel: count=%d < STEP=%d → 返回等级 1", count, TUNING.DEVOURER_PIG.LEVEL_EXP))
+--         return 1
+--     end
+--     local level = math.floor((count - 1) / TUNING.DEVOURER_PIG.LEVEL_EXP) + 1
+--     devourer_utils.debug_print(string.format("GetLevel: count=%d → 计算等级=%d (STEP=%d)", count, level, TUNING.DEVOURER_PIG.LEVEL_EXP))
+--     return level
+-- end
+
+-- -- 判断是否从低等级突破到了高等级（如 1→2）
+-- function Devourer:IsLevelUp(oldCount, newCount)
+--     local oldLevel = self:GetLevel(oldCount)
+--     local newLevel = self:GetLevel(newCount)
+--     local isUp = oldLevel < newLevel
+--     devourer_utils.debug_print(string.format("IsLevelUp: oldCount=%d(等级%d) → newCount=%d(等级%d) → 是否升级: %s", 
+--         oldCount, oldLevel, newCount, newLevel, tostring(isUp)))
+--     return isUp
+-- end
+
+-- function Devourer:PigEat(pig)
+--     local oldCount = self.pigKillCount
+--     self.pigKillCount = self.pigKillCount + 1  -- 直接 +1 经验
+--     local newCount = self.pigKillCount
+
+--     -- 检查是否达到升级要求
+--     if self:IsLevelUp(oldCount, newCount) then
+--         -- **直接拒绝升级**（因为只有击杀 Boss 才能升级）
+--         self.pigKillCount = oldCount  -- 回退经验
+--         return false  -- 直接返回，不执行后续逻辑
+--     end
+
+--     -- 正常处理（不涉及升级）
+--     pig:ProcessKill(true, self.pigKillCount)
+--     return true  -- 吃东西逻辑结束，直接返回
+-- end
+
+-- function Devourer:PigKilled(inst, data)
+--     if data and data.victim and data.victim.components.health and data.victim.components.health.maxhealth >= 50 and not data.victim:HasTag("wall") then
+--         local victim = data.victim
+--         local prefab = victim.prefab
+
+--         local oldCount = self.pigKillCount
+--         local addKill = victim:HasTag("epic") and TUNING.DEVOURER_PIG.Kill_MONSTER or TUNING.DEVOURER_PIG.KILL
+--         self.pigKillCount = self.pigKillCount + addKill
+--         local newCount = self.pigKillCount
+
+--         devourer_utils.debug_print(string.format("PigKilled: 击杀 %s → 旧击杀数=%d, 新击杀数=%d (本次+%d)", 
+--             prefab, oldCount, newCount, addKill))
+
+--         -- 如果是史诗级生物且是我们追踪的boss之一，则增加对应的boss计数
+--         if victim:HasTag("epic") and self.pig_level_up_monster[prefab] ~= nil then
+--             self.pig_level_up_monster[prefab] = self.pig_level_up_monster[prefab] + 1
+--             devourer_utils.debug_print(string.format("PigKilled: 增加boss %s 的击杀计数，当前=%d", 
+--                 prefab, self.pig_level_up_monster[prefab]))
+--         end
+
+--         if self:IsLevelUp(oldCount, newCount) then
+--             devourer_utils.debug_print(string.format("PigKilled: 检测到突破！从等级 %d → %d", 
+--                 self:GetLevel(oldCount), self:GetLevel(newCount)))
+
+--             -- 检查是否有足够的boss击杀数来升级
+--             local requiredBossCount = self:GetLevel(newCount) - 1
+--             local currentBossCount = 0
+            
+--             -- 计算已击杀的不同boss数量（击杀数>0的boss数量）
+--             for monster, count in pairs(self.pig_level_up_monster) do
+--                 if count > 0 then
+--                     currentBossCount = currentBossCount + 1
+--                 end
+--             end
+
+--             if currentBossCount >= requiredBossCount then
+--                 devourer_utils.debug_print(string.format("PigKilled: 满足升级条件，已击杀 %d 个不同boss (需要 %d 个)", 
+--                     currentBossCount, requiredBossCount))
+--             else
+--                 devourer_utils.debug_print(string.format("PigKilled: 升级失败！需要 %d 个不同boss击杀，当前只有 %d 个", 
+--                     requiredBossCount, currentBossCount))
+--                 self.pigKillCount = self:GetLevel(oldCount) * TUNING.DEVOURER_PIG.LEVEL_EXP  -- 回退
+--             end
+--         end
+
+--         devourer_utils.debug_print(string.format("PigKilled: 正常处理击杀，调用 inst:ProcessKill(%d)", self.pigKillCount))
+--         inst:ProcessKill(false, self.pigKillCount)
+--     else
+--         devourer_utils.debug_print("PigKilled: data 或 data.victim 为空，忽略")
+--     end
+-- end
+
+-- -- function Devourer:PigKilled(inst, data)
+-- --     if data and data.victim and data.victim.components.health and data.victim.components.health.maxhealth >= 50 and not data.victim:HasTag("wall") then
+-- --         local victim = data.victim
+-- --         local prefab = victim.prefab
+
+-- --         local oldCount = self.pigKillCount
+-- --         local addKill = victim:HasTag("epic") and TUNING.DEVOURER_PIG.Kill_MONSTER or TUNING.DEVOURER_PIG.KILL
+-- --         self.pigKillCount = self.pigKillCount + addKill
+-- --         local newCount = self.pigKillCount
+
+-- --         devourer_utils.debug_print(string.format("PigKilled: 击杀 %s → 旧击杀数=%d, 新击杀数=%d (本次+%d)", 
+-- --             prefab, oldCount, newCount, addKill))
+
+-- --         if self:IsLevelUp(oldCount, newCount) then
+-- --             devourer_utils.debug_print(string.format("PigKilled: 检测到突破！从等级 %d → %d", 
+-- --                 self:GetLevel(oldCount), self:GetLevel(newCount)))
+
+-- --             -- 动态获取当前可用的突破怪物（值为 0 的）
+-- --             local canBreakthrough = false
+-- --             for monster, used in pairs(self.pig_level_up_monster) do
+-- --                 if used == 0 then
+-- --                     devourer_utils.debug_print(string.format("PigKilled: 可用突破怪物: %s (used=%d)", monster, used))
+-- --                 end
+-- --                 if used == 0 and monster == prefab then
+-- --                     canBreakthrough = true
+-- --                     break
+-- --                 end
+-- --             end
+
+-- --             if canBreakthrough then
+-- --                 -- 找到当前最大的已使用标记
+-- --                 local maxUsed = 0
+-- --                 for monster, used in pairs(self.pig_level_up_monster) do
+-- --                     if used > maxUsed then
+-- --                         maxUsed = used
+-- --                     end
+-- --                 end
+-- --                 self.pig_level_up_monster[prefab] = maxUsed + 1  -- 标记为已使用
+-- --                 devourer_utils.debug_print(string.format("PigKilled: 击杀怪物 %s突破成功！", prefab))
+-- --                 -- return  -- 突破成功，不继续处理击杀
+-- --             else
+-- --                 devourer_utils.debug_print(string.format("PigKilled: 突破失败！未找到可用怪物 %s 或已被使用", prefab))
+-- --                 self.pigKillCount = self:GetLevel(oldCount) * TUNING.DEVOURER_PIG.LEVEL_EXP  -- 回退
+-- --             end
+-- --         end
+
+-- --         devourer_utils.debug_print(string.format("PigKilled: 正常处理击杀，调用 inst:ProcessKill(%d)", self.pigKillCount))
+-- --         inst:ProcessKill(false, self.pigKillCount)
+-- --     else
+-- --         devourer_utils.debug_print("PigKilled: data 或 data.victim 为空，忽略")
+-- --     end
+-- -- end
+
+-- function Devourer:PigDeath()
+--     print("Devourer:PigDeath()")
+--     TheNet:Announce(STRINGS.DEVOURER_PIG_MESSAGES.DEATH)
+--     local oldKillCount = self.pigKillCount  -- 存储猪死亡前的击杀数
+--     self.pigKillCount = math.floor(self.pigKillCount * 0.8)  -- 计算猪死亡后的击杀数
+
+--     -- -- 检查是否跌破等级
+--     -- if self:IsLevelUp(self.pigKillCount, oldKillCount) then
+--     --     devourer_utils.debug_print(string.format("PigDeath: 等级跌破！从 %d → %d", 
+--     --         self:GetLevel(oldKillCount), self:GetLevel(self.pigKillCount)))
+--     --     -- 找到当前最大的已使用标记,其实也可以用等级-1来找，不过懒得改了
+--     --     local maxUsed = 0
+--     --     for monster, used in pairs(self.pig_level_up_monster) do
+--     --         if used > maxUsed then
+--     --             maxUsed = used
+--     --         end
+--     --     end
+--     --     if maxUsed > 0 then
+--     --         -- 找到对应的怪物（假设 maxUsed 对应某个 monster）
+--     --         for monster, used in pairs(self.pig_level_up_monster) do
+--     --             if used == maxUsed then
+--     --                 self.pig_level_up_monster[monster] = 0  -- 重置为未使用
+--     --                 devourer_utils.debug_print(string.format("PigDeath: 重置突破怪物 %s 为未使用", monster))
+--     --                 break
+--     --             end
+--     --         end
+--     --     end
+--     -- end
+
+--     self:Unsummon()
+--     self:SetEnabFalse("pig_coin")
+--     self.pig_hat = nil -- 清除猪的头盔数据
+-- end
+
+-- function Devourer:CheckControlSwitch(switch_name, check_value)
+--     local switch = self.control_switch[switch_name]
+--     if switch == nil then
+--         devourer_utils.debug_print("CheckControlSwitch: 无效的开关名称", switch_name)
+--         return false
+--     end
+--     if type(switch) == "boolean" then
+--         return switch  -- 布尔值直接返回
+--     elseif type(switch) == "number" then
+--         return switch >= check_value  -- 数字值大于等于检查值则视为开启
+--     end
+-- end
+
+-- -- 切换功能
+-- function Devourer:ChangeKeyBindFun()
+--     -- if not self.key_bind_fun then
+--     --     -- 初始选择第一个功能
+--     --     self.key_bind_fun = key_binds_by_index[1]
+--     --     return
+--     -- end
+--     -- 获取当前索引
+--     local current_index = devourer_configs.key_binds[self.key_bind_fun]
+--     if not current_index then return end  -- 无效功能
+
+--     -- 计算下一个索引（循环）
+--     local next_index = (current_index % #devourer_configs.key_binds_by_index) + 1
+--     self.key_bind_fun = devourer_configs.key_binds_by_index[next_index]
+
+--     devourer_utils.debug_print("切换键位功能:", self.key_bind_fun)
+--     self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.ChangeKeyBindFun[next_index])
+-- end
+
+
+
+-- -- 开关控制
+-- function Devourer:ChangeKeyBindStatus()
+--     -- 根据当前功能调用对应的处理函数
+--     if self.key_bind_fun == "AreaAttack" then
+--         self:ChangeAreaAttackStatus()       -- AOE攻击开关
+--     elseif self.key_bind_fun == "Reflect" then
+--         self:ChangeReflect()                -- 开关范围反伤
+--     elseif self.key_bind_fun == "SanityChange" then
+--         self:ChangeSanityStatus()           -- 精神状态变更（0，正常，启迪max）
+--     elseif self.key_bind_fun == "TreadWater" then
+--         self:_HandleTreadWater()            -- 开关踏水
+--     elseif self.key_bind_fun == "Summon" then
+--         self:ChangePigSummon()              -- 召唤猪人
+--     elseif self.key_bind_fun == "NightVision" then
+--         self:ChangeLight()                  -- 夜视
+--     elseif self.key_bind_fun == "KeepTemp" then
+--         self:ChangeTemp()                   -- 保持温度
+--     elseif self.key_bind_fun == "ExtraDamge" then
+--         self:ChangeExtraDamge()             -- 额外伤害
+--     elseif self.key_bind_fun == "DevourerBee" then
+--         self:ChangeDevourerBee()             -- 蜜蜂之友（因为需要杀人蜂刷东西）
+--     else
+--         devourer_utils.debug_print("未知键位功能:", self.key_bind_fun)
+--         return
+--     end
+-- end
+
+-- function Devourer:ChangeTemp()
+--     if not self or not self.inst or not self.stats or not ((self.stats.kw and self.stats.kw > 0) or (self.stats.kc and self.stats.kc > 0)) then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.KeepTemp.disabled)
+--         return
+--     end
+--     if self.control_switch.keep_temp == 0 then
+--         -- 自动变化到保温
+--         self.control_switch.keep_temp = 1
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.KeepTemp.warm)
+--     elseif self.control_switch.keep_temp == 1 then
+--         -- 保温到隔热
+--         self.control_switch.keep_temp = 2
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.KeepTemp.cool)
+--     elseif self.control_switch.keep_temp == 2 then
+--         -- 隔热到自动变化
+--         self.control_switch.keep_temp = 0
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.KeepTemp.auto)
+--     end
+--     local owner = self.inst.components.inventoryitem.owner
+--     monitor_temperature(self, owner)
+-- end
+
+-- function Devourer:ChangeDevourerBee()
+--     if not self or not self.inst or not self.stats or not self.stats.devourer_bee then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.DevourerBee.disabled)
+--         return
+--     end
+--     if self.control_switch.devourer_bee == true then
+--         self.control_switch.devourer_bee = false
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.DevourerBee.close)
+--     else
+--         self.control_switch.devourer_bee = true
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.DevourerBee.open)
+--     end
+-- end
+
+-- function Devourer:ChangeExtraDamge()
+--     if not self or not self.inst or not self.stats or 
+--         not ((self.stats.externaldamage and self.stats.externaldamage > 0) or (self.stats.predamage and self.stats.predamage > 0)
+--              or (self.stats.damage and self.stats.damage > 0) or (self.stats.spdamage and self.stats.spdamage > 0)) then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.ExtraDamage.disabled)
+--         return
+--     end
+--     local stats = self.stats
+--     local inst = self.inst
+--     local owner = self.inst.components.inventoryitem and self.inst.components.inventoryitem.owner
+--     if not owner or not owner.components.combat then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.ExtraDamage.disabled)
+--         return
+--     end
+--     print("ChangeExtraDamge extra_damage:", self.control_switch.extra_damage)
+--     if self.control_switch.extra_damage == 0 then
+--         print("Devourer:ChangeExtraDamge() 开启额外伤害")
+--         -- 关闭到开启
+--         self.control_switch.extra_damage = 1
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.ExtraDamage.open)
+--         if stats.externaldamage and stats.externaldamage > 0 and owner and owner.components.combat then
+--             owner.components.combat.externaldamagemultipliers:SetModifier(inst, 1 + stats.externaldamage)
+--         end
+--     elseif self.control_switch.extra_damage == 1 then
+--         print("Devourer:ChangeExtraDamge() 开启且电击")
+--         -- 开启到开启且电击
+--         self.control_switch.extra_damage = 2
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.ExtraDamage.electric)
+--         -- 带电攻击，每天夜晚给予一次buff，大概四分钟（游戏里面的半天）
+--         if stats.electricattack then
+--             -- 初始检查当前时间阶段
+--             if TheWorld.state.isnight then
+--                 owner:AddDebuff("buff_electricattack", "buff_electricattack")
+--             end
+--         end
+--     elseif self.control_switch.extra_damage == 2 then
+--         print("Devourer:ChangeExtraDamge() 关闭额外伤害")
+--         -- 开启且电击到关闭
+--         self.control_switch.extra_damage = 0
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.ExtraDamage.close)
+--         -- 额外伤害
+--         if stats.externaldamage and stats.externaldamage > 0 and owner and owner.components.combat then
+--             owner.components.combat.externaldamagemultipliers:RemoveModifier(inst)
+--         end
+--         -- 电击伤害（打树精亮茄会着火，导致材料被烧掉）
+--         if stats.electricattack and owner:HasDebuff("buff_electricattack") then
+--             owner:RemoveDebuff("buff_electricattack")
+--         end
+--     end
+-- end
+
+-- function Devourer:ChangeLight(new_status)
+--     local inst = self.inst
+--     local owner = inst.components.inventoryitem.owner
+--     if not (inst and owner and ((self.stats and self.stats.light and self.stats.light > 0) or self:CheckSuit("nightvision"))) then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.Light.disabled)
+--         return
+--     end
+--     local light_open = self.control_switch.light or 0
+--     local new_light_status = light_open
+--     if new_status ~= nil then
+--         -- 如果传入了新的状态，直接使用
+--         new_light_status = new_status
+--     else
+--         if light_open == 0 then
+--             if self.stats and self.stats.light and self.stats.light > 0 then
+--                 new_light_status = 1
+--             else
+--                 new_light_status = 2
+--             end
+--         elseif light_open == 1 then
+--             if self:CheckSuit("nightvision") and owner.components.playervision then
+--                 new_light_status = 2
+--             else
+--                 new_light_status = 0
+--             end
+--         elseif light_open == 2 then
+--             new_light_status = 0
+--         end
+--     end
+--     self.control_switch.light = new_light_status
+--     devourer_utils.debug_print("切换光照状态:", new_light_status)
+--     if new_light_status == 0 then
+--         remove_light(inst, owner)
+--         remove_nightvision(inst, owner, true)
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.Light.close)
+--     elseif new_light_status == 1 then
+--         create_light(self, owner)
+--         remove_nightvision(inst, owner, true)
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.Light.light)
+--     elseif new_light_status == 2 then
+--         remove_light(inst, owner)
+--         devourer_nightvision(inst, owner)
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.Light.nightvision)
+--     end
+-- end
+
+-- function Devourer:CheckEnable(prefab)
+--     return self and self.upgrade_effects and self.upgrade_effects[prefab] and self.upgrade_effects[prefab].enab or false
+-- end
+
+-- function Devourer:Check(item)
+--     -- 初始日志：记录检查开始和传入的物品信息
+--     devourer_utils.debug_print("[Devourer Check] 开始检查物品是否可吞噬")
+--     devourer_utils.debug_print(string.format("  传入物品: %s", tostring(item and item.prefab or "nil")))
+
+--     -- 检查物品和升级效果表是否存在
+--     if item and item.prefab and self.upgrade_effects and self.upgrade_effects[item.prefab] and self.upgrade_effects[item.prefab].show then
+--         local tempcheck = self.upgrade_effects[item.prefab]
+--         devourer_utils.debug_print(string.format(" [Devourer Check] %s: max=%s, current=%s, enab=%s, show=%s", item.prefab,
+--             tostring(tempcheck.max),
+--             tostring(tempcheck.cur),
+--             tostring(tempcheck.enab),
+--             tostring(tempcheck.show)))
+
+--         if item.prefab == "nightmarefuel" then
+--             local current_lv = self.packlv.x >= 3
+--             local lunar_open = current_lv and self.upgrade_effects.alterguardianhat and self.upgrade_effects.alterguardianhat.enab 
+--                 and self.upgrade_effects.lunar_seed and self.upgrade_effects.lunar_seed.enab and self.upgrade_effects.lunar_seed.cur >= 5 or false
+--             local zero_open = self:CheckEnable("purpleamulet")
+--             if not lunar_open and not zero_open then
+--                 return false
+--             end
+--         end
+
+--         if item.prefab == "pigskin" then
+--             local pig_open = self:CheckEnable("pig_coin")
+--             if not pig_open then
+--                 return false
+--             end
+--         end
+
+--         if tempcheck.max ~= nil then
+--             -- 有数量限制的升级材料检查
+--             devourer_utils.debug_print("  处理有数量限制的材料...")
+--             local result = tempcheck.max > tempcheck.cur
+--             devourer_utils.debug_print(string.format("[Devourer Check] 检查结果: max:%s - current:%s" ,tempcheck.max ,tempcheck.cur))
+--             return result
+--         else
+--             -- 无数量限制的检查
+--             devourer_utils.debug_print("  处理无数量限制的材料...")
+--             local result = tempcheck.enab ~= true
+--             devourer_utils.debug_print(string.format("[Devourer Check] 检查结果: enab:%s" ,tostring(tempcheck.enab)))
+--             return result
+--         end
+--     end
+
+--     -- 默认情况日志
+--     if not item then
+--         devourer_utils.debug_print("[Devourer Check] 检查失败: 物品对象为nil")
+--     elseif not item.prefab then
+--         devourer_utils.debug_print("[Devourer Check] 检查失败: 物品prefab为nil")
+--     elseif not self.upgrade_effects then
+--         devourer_utils.debug_print("[Devourer Check] 检查失败: upgrade_effects表为nil")
+--     elseif not self.upgrade_effects[item.prefab] then
+--         devourer_utils.debug_print(string.format("[Devourer Check] 检查失败: 物品%s不在升级效果表中", item.prefab))
+--     elseif not self.upgrade_effects[item.prefab].show then
+--         devourer_utils.debug_print(string.format("[Devourer Check] 检查失败: 物品%s的Show字段为false", item.prefab))
+--     end
+
+--     return false
+-- end
+
+-- -- 额外伤害，物理，位面，百分比物理
+-- function Devourer:ExtraDamage(owner, target)
+--     if self and target and target.components.combat then
+--         local stats = self.stats
+--         local inst = self.inst
+--         local damage = stats.damage or 0
+--         local spdamage = { planar = stats.spdamage or 0 }
+--         local predamage = stats.predamage or 0
+        
+--         if predamage > 0 and not inst.etd_pre_cooldown then
+--             local etd_pre_cooldown = self._cooldown_timers.extradamage.pre or 5
+--             inst.etd_pre_cooldown = true
+--             inst:DoTaskInTime(etd_pre_cooldown, function()
+--                 inst.etd_pre_cooldown = nil
+--             end)
+--             local pre_damage = math.max(target.components.health.maxhealth * predamage, 1)
+--             damage = damage + pre_damage
+--         end
+--         target.components.combat:GetAttacked(owner, damage, nil, nil, spdamage)
+--     end
+-- end
+-- -- 百分比吸血
+-- function Devourer:BloodSucking(player, data)
+--     if self and self.stats and self.stats.bloodsucking and self.stats.bloodsucking > 0 
+--         and player and player.components.health and not player.components.health:IsDead() then
+--         local damage = data and data.damage
+--         if damage and damage > 0 then
+--             player.components.health:DoDelta(damage * self.stats.bloodsucking)
+--         end
+--     end
+-- end
+-- local AREAATTACK_MUST_TAGS = { "_combat" }
+-- -- 范围攻击
+-- function Devourer:AreaAttack(player, data)
+--     local weapon = data.weapon
+--     -- player.components.combat:DoAreaAttack(
+--     --     data.target, 
+--     --     3,  -- 攻击范围
+--     --     weapon,  -- 武器
+--     --     nil,             -- 可选：自定义目标筛选函数
+--     --     "shadow",             -- 可选：攻击特效（stimuli）
+--     --     devourer_configs.AreaAttack_EXCLUDE_TAGS  -- 排除Aoe伤害的标签
+--     -- )
+--     local x, y, z = data.target.Transform:GetWorldPosition()
+--     local ents = TheSim:FindEntities(x, y, z, 3, AREAATTACK_MUST_TAGS, devourer_configs.AreaAttack_EXCLUDE_TAGS)
+--     for i, ent in ipairs(ents) do
+--         if ent ~= data.target and ent ~= self.inst and ent.components.combat and player.components.combat:IsValidTarget(ent) then
+--             player:PushEvent("onareaattackother", { target = ent, weapon = weapon, stimuli = "shadow" })
+--             local dmg, spdmg = player.components.combat:CalcDamage(ent, weapon, 0.5)    -- 0.5的范围伤害倍率
+--             ent.components.combat:GetAttacked(player, dmg, weapon, "shadow", spdmg)
+--         end
+--     end
+--     -- 生成特效
+--     local fx = SpawnPrefab("shadow_merm_smacked_poof_fx")
+--     fx.Transform:SetPosition(x, y, z)
+--     player.components.sanity:DoDelta(-1, true)
+-- end
+-- -- 攻击事件监听（这时候还没击中，只是攻击动作起手）
+-- function Devourer:On_Attack(player, data)
+--     -- devourer_utils.debug_print("[Devourer OnHit] 触发攻击事件")
+--     if self and data and data.target ~= nil and data.target:IsValid() and not data.redirected then
+--         local stats = self.stats
+--         if stats then
+--             if stats.gestaltattack and self:CheckControlSwitch("extra_damage", 1) then
+--                 spawn_gestalt(self, player, data.target)
+--             end
+--         end
+--     end
+--     -- devourer_utils.debug_print("[Devourer OnHit] 触发攻击事件结束")
+-- end
+-- -- 击中事件监听
+-- function Devourer:On_Hit(player, data)
+--     -- devourer_utils.debug_print("[Devourer OnHit] 触发击中事件")
+--     if self and data and data.target ~= nil and data.target:IsValid() and not data.redirected and not self._attack_hit then
+--         self._attack_hit = true
+        
+--         local stats = self.stats
+--         local inst = self.inst
+--         if stats then
+--             if stats.bloodsucking and stats.bloodsucking > 0 then
+--                 self:BloodSucking(player, data)
+--             end
+--             if self:CheckSuit("shadow") and self:CheckControlSwitch("area_attack") then
+--                 self:AreaAttack(player, data)
+--             end
+--             if not inst.damage_cooldown and ((stats.damage and stats.damage > 0) or (stats.spdamage and stats.spdamage > 0) or (stats.predamage and stats.predamage > 0))
+--                 and self:CheckControlSwitch("extra_damage", 1) then
+--                 inst.damage_cooldown = true -- 增加额外伤害冷却，避免有些mod导致的无限伤害循环
+--                 inst:DoTaskInTime(0.3, function()
+--                     inst.damage_cooldown = nil
+--                 end)
+--                 self:ExtraDamage(player, data.target)
+--             end
+--         end
+--         self._attack_hit = false  -- 标记攻击状态，避免重复触发
+--     end
+--     -- devourer_utils.debug_print("[Devourer OnHit] 触发击中事件结束")
+-- end
+-- -- 被击中事件监听
+-- function Devourer:On_Attacked(player, data)
+--     -- devourer_utils.debug_print("[Devourer OnHit] 触发被击中事件")
+--     if self and data and not data.redirected and player and player.components.health and not player.components.health:IsDead() then
+--         local stats = self.stats
+--         local inst = self.inst
+--         if stats and inst then
+--             if stats.aoereflect and stats.aoereflect > 0 then   -- aoe反伤
+--                 AoeReflect(player, data, self)
+--             end
+--             if stats.forcefield and inst._pseudo_invincible then    -- 铥矿头无敌
+--                 inst._pseudo_invincible.TryActivate(data)
+--             end
+--         end
+--     end
+--     -- devourer_utils.debug_print("[Devourer OnHit] 触发被击中事件结束")
+-- end
+-- -- 复活
+-- function Devourer:Rebirth(player)
+--     if player and player:HasTag("player") and player:HasTag("playerghost") then    
+--         player:PushEvent("respawnfromghost")  -- 强制复活
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.OTHERS.REBIRTH)
+--         if self.inst.components.hauntable then
+--             self.inst:RemoveComponent("hauntable")
+--         end
+--         self:SetEnabFalse("amulet", true)
+--     end
+-- end
+
+-- function Devourer:CheckSuit(suitKey, stats) -- 检查套装是否启用
+--     -- 检查 self 和 self.stats 是否存在
+--     if not self or not suitKey then
+--         return false
+--     end
+--     if not stats then
+--         stats = self.stats or {}
+--     end
+--     -- 检查套装配置是否存在
+--     local requiredCount = devourer_configs.suits[suitKey]
+--     if not requiredCount then
+--         return false
+--     end
+--     -- 检查当前套装数量是否足够
+--     local currentCount = stats[suitKey] or 0
+--     -- 检查是否满足等级或允许效果
+--     local allowed = false
+--     if self.packlv.x == 3 then
+--         allowed = true
+--     elseif self._allowed_effects and self._allowed_effects[self.packlv.x] then
+--         allowed = self._allowed_effects[self.packlv.x][suitKey] or false
+--     end
+--     -- 最终判断
+--     local result = (currentCount >= requiredCount) and allowed
+--     -- devourer_utils.debug_print(string.format("[Devourer CheckSuit] 套装检查: %s, 当前数量: %d, 需要数量: %d, 允许效果: %s, 结果: %s",suitKey, currentCount, requiredCount, tostring(allowed), tostring(result)))
+
+--     return result
+-- end
+
+-- -- 解绑武器加成
+-- local function UnbindWeaponBonus(owner, inst)
+--     if owner._dev_equip_weapon and owner._dev_equip_weapon:IsValid() then
+--         if owner._dev_equip_weapon.components.damagetypebonus then
+--             owner._dev_equip_weapon.components.damagetypebonus:RemoveBonus("shadow_aligned", inst, TUNING.DEVOURER_BODY_WEAPON_BONUS.KEY)
+--             owner._dev_equip_weapon.components.damagetypebonus:RemoveBonus("lunar_aligned", inst, TUNING.DEVOURER_BODY_WEAPON_BONUS.KEY)
+--         end
+--     end
+--     owner._dev_equip_weapon = nil
+-- end
+-- -- 解绑空手加成
+-- local function UnbindOwnerBonus(owner, inst)
+--     if owner.components.damagetypebonus then
+--         owner.components.damagetypebonus:RemoveBonus("shadow_aligned", inst, TUNING.DEVOURER_BODY_WEAPON_BONUS.KEY)
+--         owner.components.damagetypebonus:RemoveBonus("lunar_aligned", inst, TUNING.DEVOURER_BODY_WEAPON_BONUS.KEY)
+--     end
+-- end
+-- local function AddDevourerBouns(self, weapon)
+--     local stats = self.stats
+--     local inst = self.inst
+--     if self:CheckSuit("dreadstone", stats) then
+--         if not weapon.components.damagetypebonus then
+--             weapon:AddComponent("damagetypebonus")
+--         end
+--         weapon.components.damagetypebonus:AddBonus("lunar_aligned", inst, TUNING.DEVOURER_BODY_WEAPON_BONUS.VS_LUNAR, TUNING.DEVOURER_BODY_WEAPON_BONUS.KEY)
+--     end
+--     if self:CheckSuit("lunarplant", stats) then
+--         if not weapon.components.damagetypebonus then
+--             weapon:AddComponent("damagetypebonus")
+--         end
+--         weapon.components.damagetypebonus:AddBonus("shadow_aligned", inst, TUNING.DEVOURER_BODY_WEAPON_BONUS.VS_SHADOW, TUNING.DEVOURER_BODY_WEAPON_BONUS.KEY)
+--     end
+--     -- if stats.steal then
+--     --     if not weapon.components.damagetypebonus then
+--     --         weapon:AddComponent("thief")
+--     --     end
+--     --     weapon.components.thief:StealItem(target)
+--     -- end
+-- end
+-- function Devourer:WeaponChange_Equip(owner, inst)
+--     if not (self and self.stats) then return end
+--     UnbindWeaponBonus(owner, inst)
+--     UnbindOwnerBonus(owner, inst)
+--     local weapon = owner.components.inventory and owner.components.inventory:GetEquippedItem(EQUIPSLOTS.HANDS)
+--     if weapon then
+--         -- 绑定武器加成
+--         AddDevourerBouns(self, weapon)
+--     else
+--         -- 绑定空手加成
+--         AddDevourerBouns(self, owner)
+--     end
+--     owner._dev_equip_weapon = weapon
+-- end
+
+-- -- 开启特殊效果
+-- function Devourer:EquipUpdate(inst, owner)
+--     local stats = self and self.stats
+--     -- if devourer_body_upgrade and stats then
+--     if stats then
+--         -- self.equipe_enabled = true
+--         local attackother = false
+--         local hitother = false
+--         local attacked = false
+--         local equip = false
+--         local phasechange = false
+--         if not inst then 
+--             inst = self.inst
+--         end
+--         if inst and not owner then 
+--             owner = inst.components.inventoryitem.owner
+--         end
+--         if not (inst and owner and owner:HasTag("player")) then
+--             return
+--         end
+--         devourer_utils.debug_print("EquipUpdate owner:",owner.GUID,",player:",owner:HasTag("player"),",prefab:",owner.prefab or "nil")
+--         if not self.PLAYER[owner.GUID] then
+--             self.PLAYER[owner.GUID] = {}
+--         end
+
+--         if stats.planardefense and stats.planardefense > 0 then
+--             if not owner.components.planardefense then
+--                 owner:AddComponent("planardefense")
+--             end
+--             owner.components.planardefense:AddBonus(inst, stats.planardefense, "devourer_body")
+--         end
+
+--         if stats.externaldamage and stats.externaldamage > 0 and owner and owner.components.combat then
+--             owner.components.combat.externaldamagemultipliers:SetModifier(inst, 1 + stats.externaldamage)
+--         end
+
+--         -- 发光
+--         if stats.light and stats.light > 0 then
+--             self:ChangeLight(self.control_switch.light > 0 and self.control_switch.light or 1)  -- 开启光照
+--         end
+
+--         -- 饥饿速度
+--         if stats.hunger_rate and stats.hunger_rate > 0 and owner.components.hunger then
+--             local hunger_rate = stats.hunger_rate
+--             hunger_rate = math.max(1 - hunger_rate, 0.1)
+--             owner.components.hunger.burnratemodifiers:SetModifier(inst, hunger_rate, "devourer_body")
+--         end
+
+--         -- 保暖/隔热
+--         if (stats.kw and stats.kw > 0) or (stats.kc and stats.kc > 0) and owner.components.temperature then
+--             monitor_temperature(self, owner)
+--         end
+
+--         -- 85%以上精神值，攻击有虚影跟随攻击，onattackother表示攻击开始时（动画阶段）
+--         if stats.gestaltattack then
+--             attackother = true
+--             if inst._onsanity then
+--                 inst:RemoveEventCallback("sanitydelta", inst._onsanity, owner)
+--                 inst._onsanity = nil
+--             end
+--             if owner.components.sanity then
+--                 inst._onsanity = function() on_sanity_change(inst, owner) end
+--                 inst:ListenForEvent("sanitydelta", inst._onsanity, owner)
+--                 -- 初始检查精神值状态
+--                 local sanity = owner.components.sanity:GetPercent() or 0
+--                 if sanity > TUNING.SANITY_BECOME_ENLIGHTENED_THRESH then
+--                     activate_alterguardian(inst, owner)
+--                 end
+--             end
+--         end
+
+--         -- 力场护盾(铥矿头)，attacked表示被攻击
+--         if stats.forcefield then
+--             attacked = true
+--             if inst._pseudo_invincible then
+--                 inst._pseudo_invincible = nil
+--             end
+--             -- 初始化铥矿头功能
+--             inst._pseudo_invincible = CreatePseudoInvincibilitySystem(self, owner)
+--         end
+        
+--         -- 骨头盔甲免伤
+--         if stats.resistance then
+--             local resistanceSystem = SetupResistanceSystem(inst)
+--             inst.components.cooldown.onchargedfn = resistanceSystem.OnChargedFn
+            
+--             -- 卸下再装备上5秒冷却，正常使用20秒冷却
+--             inst.components.cooldown:StartCharging(5)
+--         end
+
+--         -- 自动回复血量
+--         if stats.health and stats.health > 0 and owner.components.health then
+--             if inst and inst._healthtask then
+--                 inst._healthtask:Cancel()
+--                 inst._healthtask = nil
+--             end
+--             inst._healthtask = inst:DoPeriodicTask(60, function()  -- 60秒 = 1分钟
+--                 owner.components.health:DoDelta(stats.health)
+--             end)
+--         end
+
+--         -- 增加视野距离
+--         if stats.extraview and stats.extraview > 0 and owner.isplayer and TUNING.DEVOURER_BODY_EFFECT.EXTRAVIEW > 0 then
+--             local max_extraview = stats.extraview
+--             if TUNING.DEVOURER_BODY_EFFECT.EXTRAVIEW >= 0 then
+--                 max_extraview = math.min(TUNING.DEVOURER_BODY_EFFECT.EXTRAVIEW, stats.extraview)
+--             end
+--             owner:AddCameraExtraDistance(inst, max_extraview, "devourer_body")
+--         end
+
+--         -- 理智下降抗性
+--         if stats.saresistance and stats.saresistance > 0 and owner.components.sanity then
+--             local saresistance = math.max(1 - stats.saresistance, 0) -- 这里的值是百分比，0-1之间，0.1即是只受到10%影响，譬如原本每分钟下降10，现在下降1
+--             owner.components.sanity.neg_aura_modifiers:SetModifier(inst, saresistance)
+--         end
+
+--         -- 恢复惩罚血量
+--         if self:CheckSuit("ruins") then
+--             if inst and inst._penalty_regen_task then
+--                 inst._penalty_regen_task:Cancel()
+--                 inst._penalty_regen_task = nil
+--             end
+--             inst._penalty_regen_task = inst:DoPeriodicTask(60, function()
+--                 local health = owner.components.health
+--                 if health and not health:IsDead() and health.penalty > 0 then
+--                     -- 计算当前被惩罚的血量
+--                     local penalized_health = health.maxhealth * health.penalty
+--                     -- 恢复被惩罚的血量
+--                     local new_penalized_health = math.max(0, penalized_health - 1)
+--                     -- 计算新的penalty值
+--                     local new_penalty = new_penalized_health / health.maxhealth
+--                     -- 设置新的penalty值
+--                     health:SetPenalty(new_penalty)
+--                     -- 强制更新HUD显示
+--                     health:ForceUpdateHUD(true)
+--                 end
+--             end)
+--         end
+
+--         -- 蜘蛛巢不减速
+--         if stats.creep and owner.components.locomotor then
+--             owner.components.locomotor:SetTriggersCreep(false)
+--         end
+
+--         -- 吸血,onhitother表示攻击命中后（伤害计算完成）
+--         if stats.bloodsucking and stats.bloodsucking > 0 then
+--             hitother = true
+--         end
+
+--         -- 添加血量上限
+--         if stats.hp and stats.hp > 0 and owner.components.health ~= nil then
+--             local old_add = self.PLAYER[owner.GUID].devourer_hp or 0
+--             local new_add = stats.hp
+--             local percent = owner.components.health:GetPercent()
+--             local max = owner.components.health.maxhealth
+--             if old_add > 0 and max <= (self.PLAYER[owner.GUID].base_hp or 0) then
+--                 old_add = 0
+--             end
+--             owner.components.health:SetMaxHealth(max - old_add + new_add)
+--             owner.components.health:SetPercent(percent, false)-- 保持当前比例
+--             self.PLAYER[owner.GUID].devourer_hp = new_add
+--             if not self.PLAYER[owner.GUID].base_hp then
+--                 self.PLAYER[owner.GUID].base_hp = max
+--             end
+--             devourer_utils.debug_print(string.format("Health - base: %d, old: %d, new: %d, oldmax: %d, newmax: %d, percent: %.2f", 
+--                 self.PLAYER[owner.GUID].base_hp, old_add, new_add, max, owner.components.health.maxhealth, percent))
+--         end
+--         -- 添加精神上限
+--         if stats.sanity and stats.sanity > 0 and owner.components.sanity then
+--             local old_add = self.PLAYER[owner.GUID].devourer_sanity or 0
+--             local new_add = stats.sanity
+--             local percent = owner.components.sanity:GetPercent()
+--             local max = owner.components.sanity.max
+--             if old_add > 0 and max <= (self.PLAYER[owner.GUID].base_sanity or 0) then
+--                 old_add = 0
+--             end
+--             owner.components.sanity:SetMax(max - old_add + new_add)
+--             owner.components.sanity:SetPercent(percent, false)-- 保持当前比例
+--             self.PLAYER[owner.GUID].devourer_sanity = new_add
+--             if not self.PLAYER[owner.GUID].base_sanity then
+--                 self.PLAYER[owner.GUID].base_sanity = max
+--             end
+--             devourer_utils.debug_print(string.format("Sanity - base: %d, old: %d, new: %d, oldmax: %d, newmax: %d, percent: %.2f", 
+--                 self.PLAYER[owner.GUID].base_sanity, old_add, new_add, max, owner.components.sanity.max, percent))
+--         end
+--         -- 添加饱食度上限
+--         if stats.hunger and stats.hunger > 0 and owner.components.hunger then
+--             local old_add = self.PLAYER[owner.GUID].devourer_hunger or 0
+--             local new_add = stats.hunger
+--             local percent = owner.components.hunger:GetPercent()
+--             local max = owner.components.hunger.max
+--             if old_add > 0 and max <= (self.PLAYER[owner.GUID].base_hunger or 0) then
+--                 old_add = 0
+--             end
+--             owner.components.hunger:SetMax(max - old_add + new_add)
+--             owner.components.hunger:SetPercent(percent, false)-- 保持当前比例
+--             self.PLAYER[owner.GUID].devourer_hunger = new_add
+--             if not self.PLAYER[owner.GUID].base_hunger then
+--                 self.PLAYER[owner.GUID].base_hunger = max
+--             end
+--             devourer_utils.debug_print(string.format("Hunger - base: %d, old: %d, new: %d, oldmax: %d, newmax: %d, percent: %.2f", 
+--                 self.PLAYER[owner.GUID].base_hunger, old_add, new_add, max, owner.components.hunger.max, percent))
+--         end
+
+--         -- 火焰伤害减免
+--         if stats.firedreduction and stats.firedreduction > 0 and owner.components.health ~= nil and owner.components.health.externalfiredamagemultipliers then
+--             local firedrate = math.max(1 - stats.firedreduction, 0)
+--             owner.components.health.externalfiredamagemultipliers:SetModifier(inst, firedrate)
+--         end
+
+--         -- 昏睡抗性
+--         if stats.sleep_res and stats.sleep_res > 0 and owner.components.grogginess then
+--             owner.components.grogginess:AddResistanceSource("devourer_body", stats.sleep_res)
+--         end
+        
+--         -- 带电攻击，每天夜晚给予一次buff，大概四分钟（游戏里面的半天）
+--         if stats.electricattack then
+--             phasechange = true
+--             -- 初始检查当前时间阶段
+--             if TheWorld.state.isnight then
+--                 owner:AddDebuff("buff_electricattack", "buff_electricattack")
+--             end
+--         end
+
+--         -- 冰冻抗性
+--         if stats.freeze_res and stats.freeze_res > 0 and owner.components.freezable then
+--             if not inst._original_freeze_res then
+--                 inst._original_freeze_res = owner.components.freezable.resistance or 1
+--             end
+--             owner.components.freezable:SetResistance(inst._original_freeze_res + stats.freeze_res) 
+--         end
+
+--         -- 诅咒解析
+--         if self:CheckSuit("monkey_token") then
+--             -- 设置诅咒物品清除，初始化检查物品栏
+--             local function DestroyCursedTokens()
+--                 if not owner or not owner.components.inventory then return end
+--                 local has_monkey_token = false
+--                 for k, item in pairs(owner.components.inventory.itemslots) do
+--                     if item:HasTag("monkey_token") then
+--                         has_monkey_token = true
+--                         break
+--                     end
+--                 end
+--                 if has_monkey_token or owner:HasTag("wonkey") then
+--                     RemoveMonkeyCurse(owner)
+--                 end
+--             end
+--             -- 首次检查
+--             DestroyCursedTokens()
+--             -- 监听后续进入物品栏的物品
+--             if not inst._token_destroy_listener then
+--                 inst._token_destroy_listener = function(owner, data)
+--                     if data and data.item and data.item:HasTag("monkey_token") then
+--                         RemoveMonkeyCurse(owner)
+--                     end
+--                 end
+--                 owner:ListenForEvent("itemget", inst._token_destroy_listener)
+--             end
+--         end
+        
+--         -- aoe反伤
+--         if stats.aoereflect and stats.aoereflect > 0 then
+--             attacked = true
+--         end
+
+--         if owner.components.combat and 
+--         ((stats.damage and stats.damage > 0) or (stats.spdamage and stats.spdamage > 0) or (stats.predamage and stats.predamage > 0))  then
+--             -- attackother = true
+--             hitother = true
+--         end
+
+--         -- 工作效率提升
+--         if stats.chopwork and stats.chopwork > 0 and owner.components.workmultiplier then
+--             local chopwork = 1 + stats.chopwork
+--             owner.components.workmultiplier:AddMultiplier(ACTIONS.CHOP, chopwork, inst)
+--         end
+--         if stats.minework and stats.minework > 0 and owner.components.workmultiplier then
+--             local minework = 1 + stats.minework
+--             owner.components.workmultiplier:AddMultiplier(ACTIONS.MINE, minework, inst)
+--         end
+--         if stats.hammerwork and stats.hammerwork > 0 and owner.components.workmultiplier then
+--             local hammerwork = 1 + stats.hammerwork
+--             owner.components.workmultiplier:AddMultiplier(ACTIONS.HAMMER, hammerwork, inst)
+--         end
+--         -- 沃尔夫冈力量流失
+--         if stats.mightiness and stats.mightiness > 0 and owner.components.mightiness then
+--             local mightiness_rate = math.max(1-stats.mightiness, 0)
+--             owner.components.mightiness.ratemodifiers:SetModifier(inst, mightiness_rate, "devourer_body")
+--         end
+--         -- 建造消耗减少
+--         if stats.ingredientmod and stats.ingredientmod > 0 and owner.components.builder then
+--             local ingredientmod_rate = math.max(1-stats.ingredientmod, 0)
+--             -- 确保值合法，取最接近的预设值（因为官方的这个建造消耗减少固定是0,0.25,0.5,0.75,1，不是这几个会报错）
+--             if ingredientmod_rate > 0.75 then
+--                 ingredientmod_rate = INGREDIENT_MOD_LOOKUP[4]
+--             elseif ingredientmod_rate > 0.5 then
+--                 ingredientmod_rate = INGREDIENT_MOD_LOOKUP[3]
+--             elseif ingredientmod_rate > 0.25 then
+--                 ingredientmod_rate = INGREDIENT_MOD_LOOKUP[2]
+--             elseif ingredientmod_rate > 0 then
+--                 ingredientmod_rate = INGREDIENT_MOD_LOOKUP[1]
+--             else
+--                 ingredientmod_rate = INGREDIENT_MOD_LOOKUP[0]
+--             end
+--             owner.components.builder.ingredientmod = ingredientmod_rate
+--         end
+--         -- 如履平地（蚁狮陷坑不减速）
+--         if stats.walksinkhole and owner.components.carefulwalker then
+--             if not inst.original_careful_speed then-- 记录原始值
+--                 inst.original_careful_speed = owner.components.carefulwalker.carefulwalkingspeedmult
+--             end
+--             -- 设置速度为1（无减速）
+--             owner.components.carefulwalker:SetCarefulWalkingSpeedMultiplier(1)
+--         end
+--         -- 踏雪无痕（冰面不打滑）
+--         if stats.walkice and owner.components.slipperyfeet then
+--             if not inst.original_sf_decay_accel and owner.components.slipperyfeet.decay_accel then-- 记录原始值
+--                 inst.original_sf_decay_accel = owner.components.slipperyfeet.decay_accel
+--             end
+--             -- 禁用滑行衰减加速
+--             owner.components.slipperyfeet.decay_accel = 0
+--             if not inst.original_sf_threshold and owner.components.slipperyfeet.threshold then-- 记录原始值
+--                 inst.original_sf_threshold = owner.components.slipperyfeet.threshold
+--             end
+--             owner.components.slipperyfeet.threshold = 10000
+--         end
+--         -- 灵魂罐，这个其实可以在更新属性的时候直接放的，但如果不是小恶魔会导致背包打不开，所以放到装备方法里面，判断是否小恶魔
+--         if owner.prefab == "wortox" and stats.souljar and not inst:HasTag("souljar") then
+--             inst:AddTag("souljar")
+--             inst.components.inventoryitem.canonlygoinpocket = true -- 灵魂有这个判断，有这个灵魂可以放进背包
+--         elseif owner.prefab ~= "wortox" then
+--             inst:RemoveTag("souljar")
+--             inst.components.inventoryitem.canonlygoinpocket = false -- 灵魂有这个判断，有这个灵魂可以放进背包
+--         end
+
+--         -- 进食恢复 
+--         if owner.components.eater and stats.food_add and stats.food_add > 0 then
+--             if owner._devourer_set_food_add then    -- 如果是已经设置过的，则恢复原函数，因为这里会设置多次，如果不先恢复，会导致无限循环报错
+--                 owner.components.eater.custom_stats_mod_fn = owner._original_eater_fn_devourer
+--                 owner._original_eater_fn_devourer = nil
+--             end
+--             owner._devourer_set_food_add = true
+--             -- 保存原始函数
+--             if not owner._original_eater_fn_devourer and owner.components.eater.custom_stats_mod_fn then
+--                 owner._original_eater_fn_devourer = owner.components.eater.custom_stats_mod_fn
+--             end
+--             -- 设置新的食物效果修改函数
+--             owner.components.eater.custom_stats_mod_fn = function(owner, health, hunger, sanity, food, feeder)
+--                 -- 如果有原始函数且不是我们自己，防止无限循环报错
+--                 if owner._original_eater_fn_devourer ~= nil then
+--                     health, hunger, sanity = owner._original_eater_fn_devourer(owner, health, hunger, sanity, food, feeder)
+--                 end
+--                 local food_add = 1 + stats.food_add
+--                 -- 仅对正值应用加成
+--                 return 
+--                     health and health > 0 and health * food_add or health,
+--                     hunger and hunger > 0 and hunger * food_add or hunger,
+--                     sanity and sanity > 0 and sanity * food_add or sanity
+--             end
+--         end
+
+--         -- 自动照顾农作物(3s)
+--         if stats.tend then
+--             if not inst._tend_task then
+--                 inst._tend_task = inst:DoPeriodicTask(10, function()
+--                     if owner and owner:IsValid() then
+--                         local x, y, z = owner.Transform:GetWorldPosition()
+--                         local ents = TheSim:FindEntities(x, y, z, TUNING.ONEMANBAND_RANGE, nil, {"INLIMBO"}, {"farm_plant"})
+--                         for _, v in ipairs(ents) do
+--                             if v.components.farmplanttendable ~= nil then
+--                                 v.components.farmplanttendable:TendTo(owner)
+--                             end
+--                         end
+--                     end
+--                 end)
+--             end
+--         end
+
+--         if self:CheckSuit("shadow") then
+--             hitother = true
+--         end
+        
+--         if self:CheckSuit("lunarplant") or self:CheckSuit("dreadstone") then
+--             equip = true
+--         end
+        
+--         if self:CheckSuit("snail") and owner.components.health then
+--             local old_add = self._devourer_health_absor or 0
+--             local max = owner.components.health and owner.components.health.absorb or 0
+--             local new_add = 0.05
+--             owner.components.health:SetAbsorptionAmount(max - old_add + new_add)
+--             self._devourer_health_absor = new_add
+--         end
+        
+--         -- 终止恐惧buff
+--         if stats.bravery_buff then
+--             phasechange = true
+--             -- 初始检查当前时间阶段
+--             if TheWorld.state.isday and not owner:HasDebuff("halloweenpotion_bravery_buff") then
+--                 owner:AddDebuff("halloweenpotion_bravery_buff", "halloweenpotion_bravery_large_buff")
+--             end
+--         end
+
+--         -- 勋章兼容
+--         if stats.chaos_damage and stats.chaos_damage > 0 and stats.chaos_bonus and stats.chaos_bonus > 0 and self.mod.medal then
+--             if not owner.components.medal_chaosdamage then
+--                 owner:AddComponent("medal_chaosdamage")
+--             end
+--             local medal_damage = stats.chaos_damage * stats.chaos_bonus * TUNING.DEVOURER_BODY_WEAPON_BONUS.MEDAL_DAMAGE_MULT
+--             inst.medal_CalcChaosDamage = function()
+--                 return medal_damage
+--             end
+--             owner.components.medal_chaosdamage:SetCalcBonusDamageFn(inst.medal_CalcChaosDamage, TUNING.DEVOURER_BODY_WEAPON_BONUS.KEY)
+--         end
+        
+--         -- 添加特殊标签
+--         local function AddTagWithLog(tag, desc)
+--             if stats[tag] and not owner:HasTag(tag) then
+--                 self.tags[tag] = true
+--                 owner:AddTag(tag)
+--                 devourer_utils.debug_print(string.format("[角色标签] 已添加: %s (%s)", tag, desc))
+--             end
+--         end
+--         AddTagWithLog("wagstaff_detector", "显示瓦格斯特夫")
+--         if self:CheckSuit("overlord") then
+--             AddTagWithLog("overlord", "霸者神威")
+--         end
+--         AddTagWithLog("beefalo" ,"牛牛伪装")
+--         AddTagWithLog("spiderdisguise" ,"蜘蛛伪装")
+--         AddTagWithLog("rabbitdisguise" ,"兔子伪装")
+--         AddTagWithLog("ghost_ally", "幽灵盟友")
+--         AddTagWithLog("master_crewman", "海盗水手")
+--         AddTagWithLog("boat_health_buffer", "海盗船长")   
+--         if self:CheckSuit("stronggrip") then
+--             AddTagWithLog("stronggrip", "强握")
+--         end
+--         if self:CheckSuit("fastbuilder") then
+--             AddTagWithLog("fastbuilder", "快速制作")
+--         end
+--         AddTagWithLog("houndfriend", "狗狗朋友") 
+--         AddTagWithLog("shadowdominance", "影怪无仇恨") 
+--         AddTagWithLog("insect", "蜜蜂之友") 
+        
+--         if attackother then -- 攻击事件监听
+--             if inst._onattack then -- 安全移除之前的回调（如果存在）
+--                 inst:RemoveEventCallback("onattackother", inst._onattack, owner)
+--                 inst._onattack = nil
+--             end
+--             inst._onattack = function(_, data) self:On_Attack(owner, data) end
+--             inst:ListenForEvent("onattackother", inst._onattack, owner)
+--         end
+        
+--         if hitother then    -- 击中事件监听
+--             if inst._onhit then -- 每次加载的时候去掉之前的，因为这个可以重复，避免多个一起导致数据异常
+--                 owner:RemoveEventCallback("onhitother", inst._onhit)
+--                 inst._onhit = nil
+--             end
+--             inst._onhit = function(owner, data) 
+--                 self:On_Hit(owner, data) 
+--             end
+--             owner:ListenForEvent("onhitother", inst._onhit)
+--         end
+
+--         if attacked then    -- 被击中事件监听
+--             if inst._on_attacked then
+--                 inst:RemoveEventCallback("attacked", inst._on_attacked, owner)
+--                 inst._on_attacked = nil
+--             end
+--             inst._on_attacked = function(owner, data)
+--                 self:On_Attacked(owner, data)
+--             end
+--             inst:ListenForEvent("attacked", inst._on_attacked, owner)
+--         end
+
+--         if equip then    -- 切换装备监听
+--             if inst._on_equip then
+--                 inst:RemoveEventCallback("equip", inst._on_equip, owner)
+--                 inst:RemoveEventCallback("unequip", inst._on_equip, owner)
+--                 inst._on_equip = nil
+--             end
+--             inst._on_equip = function(owner, data)
+--                 self:WeaponChange_Equip(owner, inst)
+--             end
+--             inst:ListenForEvent("equip", inst._on_equip, owner)
+--             inst:ListenForEvent("unequip", inst._on_equip, owner)
+--         end
+
+--         if phasechange then
+--             -- 移除可能存在的旧监听器
+--             if inst._on_phase_changed then
+--                 inst:RemoveEventCallback("phasechanged", inst._on_phase_changed, TheWorld)
+--                 inst._on_phase_changed = nil
+--             end
+--             -- 定义时间阶段变化回调
+--             inst._on_phase_changed = function(src, phase)
+--                 devourer_utils.debug_print("[PhaseChanged] 当前阶段:", phase)
+--                 if phase == "night" and stats.electricattack and self.control_switch.extra_damage == 2 then   -- 每天夜晚给一个带电buff
+--                     owner:AddDebuff("buff_electricattack", "buff_electricattack")
+--                 elseif phase == "day" then
+--                     if stats.bravery_buff then
+--                         owner:AddDebuff("halloweenpotion_bravery_buff", "halloweenpotion_bravery_large_buff")
+--                     end
+--                 end
+--             end
+--             inst:ListenForEvent("phasechanged", inst._on_phase_changed, TheWorld)
+--         end
+        
+--         -- 定时随机说话
+--         if TUNING.DEVOURER_BODY_SAY > 0 then
+--             if inst and inst.random_say_task then
+--                 inst.random_say_task:Cancel()
+--                 inst.random_say_task = nil
+--             end
+--             inst.random_say_task = inst:DoPeriodicTask(60, function()  -- 每60秒说一次话
+--                 if inst.components.talker then
+--                     local msg = ""
+--                     -- 10%概率说特殊话，90%概率说普通话
+--                     if math.random() <= 0.1 then    -- 这里添加升级/吞噬材料的提示
+--                         if inst.components.devourer then
+--                             local devourer = inst.components.devourer
+--                             local disabled_items = {}
+--                             local current_lv = devourer.packlv.x
+--                             if current_lv == 3 then
+--                                 -- 如果是3级背包，提示一个随机未吞噬物品
+--                                 for prefab, data in pairs(devourer.upgrade_effects) do
+--                                     if not data.mod and (data.enab == false or (data.max and data.max > data.cur)) and not devourer_configs.NotShowUnItems[prefab] then
+--                                         table.insert(disabled_items, prefab)
+--                                     end
+--                                 end
+--                             else
+--                                 -- 如果不是3级背包，提示升级材料
+--                                 local items = devourer_configs.level_up["lv"..current_lv].item
+--                                 for prefab,_ in pairs(items) do
+--                                     if devourer.upgrade_effects[prefab] and devourer.upgrade_effects[prefab].enab == false then
+--                                         table.insert(disabled_items, prefab)
+--                                     end
+--                                 end
+--                             end
+--                             -- 如果有符合条件的物品，随机选择一个
+--                             if #disabled_items > 0 then
+--                                 local random_prefab = disabled_items[math.random(#disabled_items)]
+--                                 local item_name = STRINGS.NAMES[string.upper(random_prefab)] or random_prefab
+--                                 msg = string.format(STRINGS.DP_DEVOURER_HAND.UI.UPGRADE_SAY, item_name)
+--                             end
+--                         end
+--                     end
+--                     if msg == "" then    -- 普通话语
+--                         msg = STRINGS.DP_DEVOURER_HANDBODY_SAYS[math.random(#STRINGS.DP_DEVOURER_HANDBODY_SAYS)]
+--                     end
+                    
+--                     inst.components.talker:Say(msg)
+                    
+--                     if TUNING.DEVOURER_BODY_SAY > 1 then
+--                         inst.SoundEmitter:PlaySound("dontstarve_DLC001/common/firesupressor_warningbell")
+--                     end
+--                 end
+--             end)
+--         end
+
+--         self:UpdateLeader(owner)
+--     end
+-- end
+
+-- -- 关闭特殊效果
+-- function Devourer:UnEquipUpdate(inst, owner)
+--     local stats = self and self.stats
+--     -- if devourer_body_upgrade and stats then
+--     if stats then
+--         local attackother = false
+--         local hitother = false
+--         local attacked = false
+--         if not inst then 
+--             inst = self.inst
+--         end
+--         if inst and not owner then 
+--             owner = inst.components.inventoryitem and inst.components.inventoryitem.owner
+--         end
+--         if not (inst and owner and owner:HasTag("player")) then
+--             return
+--         end
+
+--         if stats.planardefense and stats.planardefense > 0 then
+--             if not owner.components.planardefense then
+--                 owner:AddComponent("planardefense")
+--             end
+--             owner.components.planardefense:RemoveBonus(inst, "devourer_body")
+--         end
+
+--         -- 额外伤害
+--         if stats.externaldamage and stats.externaldamage > 0 and owner and owner.components.combat then
+--             owner.components.combat.externaldamagemultipliers:RemoveModifier(inst)
+--         end
+        
+--         -- 停止发光
+--         remove_light(inst, owner)
+--         remove_nightvision(inst, owner)
+    
+--         -- 饥饿速度恢复正常
+--         if owner.components.hunger ~= nil then 
+--             owner.components.hunger.burnratemodifiers:RemoveModifier(inst, "devourer_body")
+--         end
+    
+--         -- 保暖/隔热
+--         if (stats.kw and stats.kw > 0) or (stats.kc and stats.kc > 0) then
+--             stop_monitor_temperature(inst)
+--         end
+
+--         -- 虚灵攻击
+--         if stats.gestaltattack then
+--             attackother = true
+--             if inst._onsanity then
+--                 inst:RemoveEventCallback("sanitydelta", inst._onsanity, owner)
+--                 inst._onsanity = nil
+--             end
+--         end
+    
+--         -- 力场护盾
+--         if stats.forcefield and inst._pseudo_invincible ~= nil then
+--             inst._pseudo_invincible.ForceDeactivate()
+--             attacked = true
+--         end
+        
+--         -- 骨头盔甲免伤
+--         if stats.resistance then
+--             if not inst.components.cooldown then
+--                 inst:AddComponent("cooldown")
+--             end
+--             if not inst.components.resistance then
+--                 inst:AddComponent("resistance")
+--             end
+--             inst.components.cooldown.onchargedfn = nil
+            
+--             local resistanceSystem = SetupResistanceSystem(inst)
+--             if inst and inst.task ~= nil then
+--                 inst.task:Cancel()
+--                 inst.task = nil
+--                 inst.components.resistance:SetOnResistDamageFn(resistanceSystem.OnResistDamage)
+--             end
+--             for i, v in ipairs(RESISTANCES) do
+--                 inst.components.resistance:RemoveResistance(v)
+--             end
+--         end
+
+--         -- 自动回复血量
+--         if inst and inst._healthtask then
+--             inst._healthtask:Cancel()
+--             inst._healthtask = nil
+--         end
+
+--         -- 增加视野距离
+--         if owner.isplayer then
+--             owner:RemoveCameraExtraDistance(inst, "devourer_body")
+--         end
+
+--         -- 理智下降抗性
+--         if owner.components.sanity then
+--             owner.components.sanity.neg_aura_modifiers:RemoveModifier(inst)
+--         end
+        
+--         -- 恢复惩罚血量
+--         if inst and inst._penalty_regen_task ~= nil then
+--             inst._penalty_regen_task:Cancel()
+--             inst._penalty_regen_task = nil
+--         end
+
+--         -- 蜘蛛巢不减速
+--         if stats.creep and owner.components.locomotor then
+--             owner.components.locomotor:SetTriggersCreep(true)
+--         end
+
+--         -- 吸血
+--         if stats.bloodsucking and stats.bloodsucking > 0 then
+--             hitother = true
+--         end
+        
+--         -- 血量上限
+--         if stats.hp and stats.hp > 0 and owner.components.health ~= nil and self.PLAYER[owner.GUID].devourer_hp then
+--             local old_add =  self.PLAYER[owner.GUID].devourer_hp
+--             local percent = owner.components.health:GetPercent()
+--             local max = owner.components.health.maxhealth
+--             local new_max = math.max(max - old_add, self.PLAYER[owner.GUID].base_hp or 1)
+--             owner.components.health:SetMaxHealth(new_max)
+--             owner.components.health:SetPercent(percent, false)-- 保持当前比例
+--             self.PLAYER[owner.GUID].devourer_hp = nil
+--             devourer_utils.debug_print(string.format("Health Remove - old: %d, oldmax: %d, newmax: %d, percent: %.2f", 
+--                 old_add, max, owner.components.health.maxhealth, percent))
+--         end
+--         -- 精神上限
+--         if stats.sanity and stats.sanity > 0 and owner.components.sanity and self.PLAYER[owner.GUID].devourer_sanity then
+--             local old_add = self.PLAYER[owner.GUID].devourer_sanity
+--             local percent = owner.components.sanity:GetPercent()
+--             local max = owner.components.sanity.max
+--             local new_max = math.max(max - old_add, self.PLAYER[owner.GUID].base_sanity or 1)
+--             owner.components.sanity:SetMax(new_max)
+--             owner.components.sanity:SetPercent(percent, false)-- 保持当前比例
+--             self.PLAYER[owner.GUID].devourer_sanity = nil
+--             devourer_utils.debug_print(string.format("Sanity Remove - old: %d, oldmax: %d, newmax: %d, percent: %.2f", 
+--                 old_add, max, owner.components.hunger.max, percent))
+--         end
+--         -- 饱食度上限
+--         if stats.hunger and stats.hunger > 0 and owner.components.hunger and self.PLAYER[owner.GUID].devourer_hunger then
+--             local old_add = self.PLAYER[owner.GUID].devourer_hunger
+--             local percent = owner.components.hunger:GetPercent()
+--             local max = owner.components.hunger.max
+--             local new_max = math.max(max - old_add, self.PLAYER[owner.GUID].base_hunger or 1)
+--             owner.components.hunger:SetMax(new_max)
+--             owner.components.hunger:SetPercent(percent, false)-- 保持当前比例
+--             self.PLAYER[owner.GUID].devourer_hunger = nil
+--             devourer_utils.debug_print(string.format("Hunger Remove - old: %d, oldmax: %d, newmax: %d, percent: %.2f", 
+--                 old_add, max, owner.components.hunger.max, percent))
+--         end
+        
+--         -- 火焰伤害减免
+--         if stats.firedreduction and stats.firedreduction > 0 and owner.components.health ~= nil and owner.components.health.externalfiredamagemultipliers then
+--             owner.components.health.externalfiredamagemultipliers:RemoveModifier(inst)
+--         end
+
+--         -- 昏睡抗性
+--         if stats.sleep_res and stats.sleep_res > 0 and owner.grogginess then
+--             owner.components.grogginess:RemoveResistanceSource("devourer_body")
+--         end
+
+--         -- 冰冻抗性
+--         if stats.freeze_res and stats.freeze_res > 0 and owner.components.freezable and inst._original_freeze_res then
+--             owner.components.freezable:SetResistance(inst._original_freeze_res) 
+--             inst._original_freeze_res = nil
+--         end
+
+--         -- 踏水关闭
+--         if (stats.treadwater and stats.treadwater > 0) or (stats.voidwalk and stats.voidwalk > 0) then
+--             self:SetTreadWater(false)  -- 这会自动处理饥饿修正和碰撞恢复
+--         end
+        
+--         -- 诅咒解析,移除诅咒物品监听器
+--         if stats.monkey_token and stats.monkey_token >= 5 and inst._token_destroy_listener then
+--             owner:RemoveEventCallback("itemget", inst._token_destroy_listener)
+--             inst._token_destroy_listener = nil
+--         end
+
+--         -- aoe反伤
+--         if stats.aoereflect and stats.aoereflect > 0 and inst._on_aoe_devour_reflect then
+--             attacked = true
+--         end
+        
+--         if owner.components.combat and 
+--         ((stats.damage and stats.damage > 0) or (stats.spdamage and stats.spdamage > 0) or (stats.predamage and stats.predamage > 0))  then
+--             -- attackother = true
+--             hitother = true
+--         end
+
+--         if stats.chopwork and stats.chopwork > 0 and owner.components.workmultiplier then
+--             owner.components.workmultiplier:RemoveMultiplier(ACTIONS.CHOP, inst)
+--         end
+--         if stats.minework and stats.minework > 0 and owner.components.workmultiplier then
+--             owner.components.workmultiplier:RemoveMultiplier(ACTIONS.MINE, inst)
+--         end
+--         if stats.hammerwork and stats.hammerwork > 0 and owner.components.workmultiplier then
+--             owner.components.workmultiplier:RemoveMultiplier(ACTIONS.HAMMER, inst)
+--         end
+
+--         if stats.mightiness and stats.mightiness > 0 and owner.components.mightiness then
+--             owner.components.mightiness.ratemodifiers:RemoveModifier(inst, "devourer_body")
+--         end
+
+--         if stats.ingredientmod and stats.ingredientmod > 0 and owner.components.builder then
+--             owner.components.builder.ingredientmod = 1
+--         end
+--         -- 如履平地（蚁狮陷坑不减速）
+--         if stats.walksinkhole and owner.components.carefulwalker then
+--             local original_careful_speed = inst.original_careful_speed or TUNING.CAREFUL_SPEED_MOD or 0.3
+--             owner.components.carefulwalker:SetCarefulWalkingSpeedMultiplier(original_careful_speed)
+--             inst.original_careful_speed = nil
+--         end
+--         -- 踏雪无痕（冰面不打滑）
+--         if stats.walkice and owner.components.slipperyfeet then
+--             local original_sf_decay_accel = inst.original_sf_decay_accel or TUNING.WILSON_RUN_SPEED * 2 or 12
+--             owner.components.slipperyfeet.decay_accel = original_sf_decay_accel
+--             inst.original_sf_decay_accel = nil
+--             local original_sf_threshold = inst.original_sf_threshold or TUNING.WILSON_RUN_SPEED * 4 or 24
+--             owner.components.slipperyfeet.threshold = original_sf_threshold
+--             inst.original_sf_threshold = nil
+--         end
+
+--         -- 精神状态恢复
+--         if self.control_switch.sanity_status and self.control_switch.sanity_status ~= 0 then
+--             self:ChangeSanityStatus(0)
+--         end
+
+--         -- 进食恢复 
+--         if owner.components.eater and stats.food_add and stats.food_add > 0 then
+--             owner.components.eater.custom_stats_mod_fn = owner._original_eater_fn_devourer
+--             owner._original_eater_fn_devourer = nil
+--             owner._devourer_set_food_add = false
+--         end
+
+--         -- 停止自动照顾农作物
+--         if inst and inst._tend_task then
+--             inst._tend_task:Cancel()
+--             inst._tend_task = nil
+--         end
+        
+--         if self:CheckSuit("shadow") then
+--             hitother = true
+--         end
+        
+--         if self:CheckSuit("snail") and owner.components.health and self._devourer_health_absor then
+--             local old_add = self._devourer_health_absor or 0
+--             local max = owner.components.health and owner.components.health.absorb or 0
+--             owner.components.health:SetAbsorptionAmount(max - old_add)
+--             self._devourer_health_absor = nil
+--         end
+
+--         -- 勋章兼容
+--         if stats.chaos_damage and stats.chaos_damage > 0 and stats.chaos_bonus and stats.chaos_bonus > 0 and self.mod.medal and owner.components.medal_chaosdamage then
+--             owner.components.medal_chaosdamage:SetCalcBonusDamageFn(nil, TUNING.DEVOURER_BODY_WEAPON_BONUS.KEY)
+--         end
+        
+--         -- 移除特殊标签
+--         local function RemovePlayerTag(tag, desc)
+--             if owner:HasTag(tag) and self.tags[tag] then
+--                 owner:RemoveTag(tag)
+--             end
+--         end
+--         RemovePlayerTag("wagstaff_detector")
+--         RemovePlayerTag("overlord")
+--         RemovePlayerTag("beefalo")
+--         RemovePlayerTag("spiderdisguise")
+--         RemovePlayerTag("rabbitdisguise")
+--         RemovePlayerTag("ghost_ally")
+--         RemovePlayerTag("master_crewman")
+--         RemovePlayerTag("boat_health_buffer")
+--         RemovePlayerTag("stronggrip")
+--         RemovePlayerTag("fastbuilder")
+--         RemovePlayerTag("houndfriend")
+--         RemovePlayerTag("shadowdominance")
+--         RemovePlayerTag("insect")
+
+--         if inst._onattack then -- 安全移除之前的回调（如果存在）
+--             inst:RemoveEventCallback("onattackother", inst._onattack, owner)
+--             inst._onattack = nil
+--         end
+    
+--         if inst._onhit then -- 每次加载的时候去掉之前的，因为这个可以重复，避免多个一起导致数据异常
+--             owner:RemoveEventCallback("onhitother", inst._onhit)
+--             inst._onhit = nil
+--         end
+
+--         if inst._on_attacked then
+--             inst:RemoveEventCallback("attacked", inst._on_attacked, owner)
+--             inst._on_attacked = nil
+--         end
+
+--         if inst._on_equip then
+--             inst:RemoveEventCallback("equip", inst._on_equip, owner)
+--             inst:RemoveEventCallback("unequip", inst._on_equip, owner)
+--             inst._on_equip = nil
+--             UnbindWeaponBonus(owner, inst)
+--             UnbindOwnerBonus(owner, inst)
+--         end
+
+--         if inst._on_phase_changed then
+--             inst:RemoveEventCallback("phasechanged", inst._on_phase_changed, TheWorld)
+--             inst._on_phase_changed = nil
+--             if stats.bravery_buff and owner:HasDebuff("halloweenpotion_bravery_buff") then
+--                 owner:RemoveDebuff("halloweenpotion_bravery_buff")
+--             end
+--             if stats.electricattack and owner:HasDebuff("buff_electricattack") then
+--                 owner:RemoveDebuff("buff_electricattack")
+--             end
+--         end
+
+--         if inst and inst.random_say_task then
+--             inst.random_say_task:Cancel()
+--             inst.random_say_task = nil
+--         end
+
+--         self:UpdateLeader()
+--     end
+-- end
+
+-- -- 检查某个效果是否应该被应用
+-- function Devourer:CheckEffect(effectKey)
+--     -- 获取配置值（大写键名）
+--     local tuning_value
+--     if effectKey == "hp" or effectKey == "hunger" or effectKey == "sanity" then
+--         tuning_value = TUNING.DEVOURER_BODY_FOOD_MAX
+--     else  
+--         local tuning_key = string.upper(effectKey)
+--         tuning_value = TUNING.DEVOURER_BODY_EFFECT[tuning_key]
+--     end
+    
+--     -- 记录调试信息
+--     devourer_utils.debug_print(string.format("[CheckEffect] 检查效果: %s (配置值: %s)", 
+--         effectKey, 
+--         tostring(tuning_value)
+--     ))
+    
+--     -- 判断逻辑：
+--     -- 1. 如果配置不存在 → 正常处理（返回 true）
+--     -- 2. 如果配置存在且为 true → 正常处理（返回 true）
+--     -- 3. 如果配置存在且为非零数值 → 正常处理（返回 true）
+--     -- 4. 如果配置存在且为 false 或 0 → 跳过（返回 false）
+--     if tuning_value == nil then
+--         devourer_utils.debug_print(string.format("[CheckEffect] 效果 %s 未被配置，默认允许", effectKey))
+--         return true  -- 配置不存在，正常处理
+--     elseif tuning_value == true then
+--         devourer_utils.debug_print(string.format("[CheckEffect] 效果 %s 配置为 true，允许", effectKey))
+--         return true  -- 配置为 true，正常处理
+--     elseif type(tuning_value) == "number" and tuning_value ~= 0 then
+--         devourer_utils.debug_print(string.format("[CheckEffect] 效果 %s 配置为数值 %s，允许", effectKey, tostring(tuning_value)))
+--         return true  -- 配置为非零数值，正常处理
+--     else
+--         devourer_utils.debug_print(string.format("[CheckEffect] 效果 %s 配置为 %s，跳过", effectKey, tostring(tuning_value)))
+--         return false -- 其他情况（false 或 0），跳过
+--     end
+-- end
+
+-- function Devourer:ChangeSingleReflect(change)
+--     local inst = self.inst
+--     if not change then
+--         if inst.components.damagereflect then
+--             inst:RemoveComponent("damagereflect")
+--         end
+--         return
+--     end
+--     -- 添加反弹伤害组件
+--     if not inst.components.damagereflect then
+--         inst:AddComponent("damagereflect")
+--     end
+--     inst.components.damagereflect:SetDefaultDamage(0)  -- 默认为0
+--     -- 清理旧的反伤特效函数
+--     if inst._on_reflect_damage then
+--         inst:RemoveEventCallback("onreflectdamage", inst._on_reflect_damage)
+--         inst._on_reflect_damage = nil
+--     end
+--     -- 在inst或组件中添加冷却时间变量
+--     if not inst.last_special_reflect_time then
+--         inst.last_special_reflect_time = 0  -- 初始化冷却时间
+--     end
+--     if not inst.special_reflect_cooldown then
+--         inst.special_reflect_cooldown = 5  -- 5秒冷却
+--     end
+--     -- 设置反弹伤害函数
+--     local function ReflectDamageFn(inst, attacker, damage, weapon, stimuli, spdamage)
+--         -- 检查反射开关是否开启（1为单体反射，2为AOE反射）
+--         local devourer = inst.components.devourer
+--         devourer_utils.debug_print("[Devourer] CheckControlSwitch reflect:", devourer and devourer:CheckControlSwitch("reflect", 1) or "nil")
+--         if not (devourer and devourer:CheckControlSwitch("reflect", 1)) then
+--             print("[Devourer] 反射未开启，返回0伤害")
+--             return 0, {planar = 0}  -- 反射未开启
+--         end
+--         print("[Devourer] 反射开启，计算伤害")
+--         -- 计算反弹伤害
+--         local stats = devourer.stats or {}
+--         local reflect_damage = stats.basereflect or 0
+--         local planar_reflect = stats.planarreflect or 0
+--         local special_reflect = stats.specialreflect or 0
+        
+--         -- 如果有百分比反弹伤害，检查冷却时间，增加到物理反伤上
+--         if special_reflect > 0 then
+--             local current_time = GetTime()
+--             local last_time = inst.last_special_reflect_time or 0
+--             local cooldown = inst.special_reflect_cooldown or 5
+            
+--             if current_time - last_time < cooldown then
+--                 -- 冷却中，不应用特殊反弹
+--                 special_reflect = 0
+--             else
+--                 -- 应用特殊反弹并更新冷却时间
+--                 local health = attacker and attacker.components.health and attacker.components.health.maxhealth or 0
+--                 local spreflect = math.max(health * special_reflect, 1)
+--                 reflect_damage = reflect_damage + spreflect
+--                 inst.last_special_reflect_time = current_time
+--             end
+--         end
+--         -- 返回反弹伤害和位面反弹伤害
+--         return reflect_damage, {planar = planar_reflect}
+--     end
+    
+--     inst._on_reflect_damage = function(inst, data)
+--         if data ~= nil and data.attacker ~= nil and data.attacker:IsValid() then
+--             SpawnPrefab("hitsparks_reflect_fx"):Setup(inst.components.inventoryitem.owner or inst, data.attacker)
+--         end
+--     end
+    
+--     inst.components.damagereflect:SetReflectDamageFn(ReflectDamageFn)
+--     inst:ListenForEvent("onreflectdamage", inst._on_reflect_damage)
+-- end
+
+-- -- 更新数据
+-- function Devourer:Upgrade()
+--     -- if not self.upgrade_effects or not devourer_body_upgrade then
+--     if not self.upgrade_effects then
+--         devourer_utils.debug_print("[警告] 无升级效果数据或未启用升级功能")
+--         return 
+--     end
+--     local current_lv = self.packlv.x
+--     local allowed_effects = self._allowed_effects[current_lv] or {} 
+--     local inst = self.inst
+--     local owner = inst.components.inventoryitem and inst.components.inventoryitem.owner
+--     local stats = {
+--         defense = 0,               -- 基础防御力（百分比）
+--         planardefense = 0,         -- 位面防御（固定值）
+--         resistance = false,        -- 骨甲免伤
+--         waterproof = 0,            -- 防水
+--         speed = 0,                 -- 移动速度加成
+--         preserver = 0,             -- 减缓食物腐烂速度
+--         insulated = false,         -- 是否绝缘（防电击）
+--         dapperness = 0,            -- 精神值恢复
+--         stacksize = false,         -- 是否影响堆叠数量（弹性空间制造器）
+--         heavyarmor = false,        -- 免疫击退
+--         goggles = false,           -- 防风沙
+--         gestaltprotection = false, -- 免疫月灵攻击
+--         shadowdominance = false,   -- 影怪无仇恨
+--         acidrainimmune = false,    -- 是否免疫酸雨伤害
+--         bramble_resistant = false, -- 免疫荆棘伤害
+--         hunger_rate = 0,           -- 饥饿速率调整
+--         kw = 0,                    -- 保暖值（对抗寒冷环境）
+--         kc = 0,                    -- 隔热值（对抗炎热环境）
+--         light = 0,                 -- 光照范围（提供光源的强度）
+--         gestaltattack = false,     -- 月灵跟随攻击
+--         externaldamage = 0,        -- 额外伤害加成
+--         forcefield = false,        -- 力场护盾（铥矿头）
+--         junk = false,              -- 免疫垃圾堆伤害（拾荒疯猪丢的垃圾）
+--         health = 0,                -- 自动回复血量
+--         extraview = 0,             -- 增加视野距离
+--         saresistance = 0,          -- 理智下降抗性
+--         beefalo = false,           -- 发情牛不攻击
+--         wagstaff_detector = false, -- 显示瓦格斯塔夫
+--         creep = false,          -- 蜘蛛巢不减速
+--         bloodsucking = 0,       -- 吸血
+--         rebirth = false,        -- 复活
+--         firedreduction = 0,     -- 火焰伤害减免
+--         sleep_res = 0,          -- 催眠抗性
+--         manrabbitscarer = false,-- 兔人恐惧
+--         spiderdisguise = false, -- 蜘蛛伪装
+--         electricattack = false, -- 电击攻击
+--         freeze_res = 0,         -- 冰冻抗性
+--         rabbitdisguise = false, -- 兔子伪装
+--         treadwater = 0,         -- 水面行走
+--         voidwalk = 0,           -- 虚空行走
+--         monkey_token = 0,       -- 诅咒解析
+--         level = 1,              -- 格子等级
+--         basereflect = 0,        -- 物理反弹伤害
+--         planarreflect = 0,      -- 位面反弹伤害
+--         specialreflect = 0,     -- 百分比当前生命值反弹伤害（最低1）
+--         aoereflect = 0,         -- aoe反伤
+--         damage = 0,             -- 额外固定伤害
+--         spdamage = 0,           -- 额外位面伤害
+--         predamage = 0,          -- 额外百分比生命值伤害（最低1）
+--         chopwork = 0,           -- 砍树工作效率
+--         minework = 0,           -- 挖矿工作效率
+--         hammerwork = 0,         -- 锤击工作效率
+--         souljar = false,        -- 灵魂罐
+--         mightiness = 0,         -- 力量流失减缓
+--         ghost_ally = false,     -- 幽灵朋友
+--         ingredientmod = 0,      -- 建造消耗减少
+--         walksinkhole = false,   -- 如履平地
+--         walkice = false,        -- 踏雪无痕
+--         lunar = 0,              -- 启迪加成（5则为强制启迪状态，可以用噩梦燃料开关）
+--         zerosanity = false,     -- 0精神状态
+--         food_add = 0,           -- 进食恢复
+--         shadowlevel = 0,        -- 暗影等级
+--         master_crewman = false, -- 海盗水手 
+--         boat_health_buffer = false, -- 海盗船长
+--         tend = false,           -- 自动照顾农作物
+--         hidesmeats = false,     -- 肉类隐藏
+--         fightpig = false,       -- 猪人守护
+--         bravery_buff = false,   -- 勇气Buff
+--         houndfriend = false,    -- 狗狗朋友
+--         devourer_bee = false,   -- 蜜蜂之友
+--         insect = false,
+--         -- devourer_pig_friend = false,-- 猪人之友
+        
+--         hp = 0,                 -- 血量
+--         sanity = 0,             -- 精神
+--         hunger = 0,             -- 饱食度
+
+--         -- 套装效果
+--         season = 0,             -- 四季套装，保温隔热翻倍
+--         shadow = 0,             -- 暗影套装，范围伤害
+--         lunarplant = 0,         -- 亮茄套装（暗影敌对）
+--         dreadstone = 0,         -- 绝望石套装（月亮敌对）
+--         ruins = 0,              -- 铥矿套装，恢复惩罚血量
+--         miasmaimmune = 0,       -- 虚空套装（瘴气免疫）
+--         overlord = 0,           -- 受击无僵直(上面五个套装)
+--         warbis = 0,             -- W.A.R.B.I.S套装
+--         terraria = 0,           -- 泰拉瑞亚联动套装
+--         season_fish = 0,        -- 四季鱼套装
+--         stronggrip = 0,         -- 武器套装（强握，武器不脱手）
+--         snail = 0,              -- 蜗牛套装（减伤+5%）
+--         nightvision = 0,        -- 夜视
+--         fastbuilder = 0,        -- 护符套装（快速制作）
+
+
+
+
+--         -- 勋章兼容
+--         chaos_damage = 0,            -- 混沌伤害开关
+--         chaos_defense = 0,           -- 混沌防御开关
+--         chaos_bonus = 0,            -- 混沌伤害/防御倍率
+--     }
+--     devourer_utils.debug_print("[背包升级] 已初始化属性统计表")
+
+--     -- 遍历升级效果
+--     local enab_effects = 0
+--     for prefab, effect in pairs(self.upgrade_effects) do
+--         if effect.enab and (not effect.max or effect.cur > 0) then
+--             enab_effects = enab_effects + 1
+--             local current = effect.cur or 0
+--             devourer_utils.debug_print(string.format("[详细] 处理物品 %s (数量: %d)", prefab, current))
+--             for attr, value in pairs(effect) do
+--                 if self:CheckEffect(attr) and not devourer_configs.excluded_attrs[attr] then
+--                     if current_lv == 3 or allowed_effects[attr] then
+--                         --- 处理普通属性
+--                         if stats[attr] ~= nil then
+--                             local old_value = stats[attr]
+--                             if type(value) == "boolean" then
+--                                 stats[attr] = stats[attr] or value
+--                                 devourer_utils.debug_print(string.format("[属性] %s: %s → %s (布尔或)", 
+--                                     attr, tostring(old_value), tostring(stats[attr])))
+--                             else
+--                                 local delta = current > 0 and (value or 0) * current or (value or 0)
+--                                 stats[attr] = stats[attr] + delta
+--                                 devourer_utils.debug_print(string.format("[属性] %s: %.2f + %.2f = %.2f", 
+--                                     attr, old_value, delta, stats[attr]))
+--                             end
+--                         end
+--                     elseif devourer_configs.suits[attr] then -- 这段代码是为了在等级没解锁也能显示套装的进度，不然套装不+1，对应的stats的属性为0，GetEff方法就是0/4这样
+--                         local delta = current > 0 and (value or 0) * current or (value or 0)
+--                         stats[attr] = stats[attr] + delta
+--                     end
+--                 end
+--             end
+--         end
+--     end
+--     devourer_utils.debug_print(string.format("[背包升级] 已处理 %d 个生效的升级效果", enab_effects))
+
+--     -- 应用防御属性
+--     if stats.defense and stats.defense > 0 then
+--         local defense = math.min(stats.defense, TUNING.DEVOURER_BODY_EFFECT.DEFENSE)
+--         if not inst.components.armor then
+--             inst:AddComponent("armor")
+--             devourer_utils.debug_print("[组件] 添加护甲组件")
+--         end
+--         inst.components.armor:InitIndestructible(defense)
+--         devourer_utils.debug_print(string.format("[防御] 设置伤害减免: %.0f%%", defense * 100))
+--     end
+
+--     -- 界限突破，每2点超出的防御，都会增加1%其他效果
+--     local extra_defense = stats.defense - 1
+--     if extra_defense > 0 then
+--         local boost_multiplier = 1 + (math.floor(extra_defense * 100 / 2) * 0.01) -- 每2点增加1%
+--         devourer_utils.debug_print(string.format("[界限突破] 额外防御: %.2f, 属性加成系数: %.2f", extra_defense, boost_multiplier))
+--         -- 遍历所有数值型属性进行加成
+--         for attr, value in pairs(stats) do
+--             if type(value) == "number" and value > 0 and not devourer_configs.excluded_extra_defense[attr] then
+--                 -- 计算加成后的值并限制到小数点后两位
+--                 local boosted_value = math.floor((value * boost_multiplier) * 100 + 0.5) / 100
+--                 stats[attr] = boosted_value
+--                 devourer_utils.debug_print(string.format("[属性加成] %s: %.4f → %.4f", attr, value, boosted_value))
+--             end
+--         end
+--     end
+--     -- 单独处理三维属性（取整，因为有些显示mod，不取整的话，会导致显示多出1点，即使卸下背包数据正常也多出1点）
+--     if stats.hp and stats.hp > 0 then
+--         stats.hp = math.floor(stats.hp)
+--     end
+--     if stats.sanity and stats.sanity > 0 then
+--         stats.sanity = math.floor(stats.sanity)
+--     end
+--     if stats.hunger and stats.hunger > 0 then
+--         stats.hunger = math.floor(stats.hunger)
+--     end
+--     -- 套装效果不吃界限突破的加成
+--     if self:CheckSuit("warbis", stats) then
+--         stats.speed = stats.speed + 0.05
+--         stats.externaldamage = stats.externaldamage + 0.05
+--         devourer_utils.debug_print("[Warbis套装] 移速+5% 攻击倍率+5%")
+--     end
+--     if self:CheckSuit("season_fish", stats) then
+--         stats.preserver = stats.preserver + 0.4 -- 四季鱼套装+40%
+--         devourer_utils.debug_print("[四季鱼套装] 腐败率-40%")
+--     end
+--     if self:CheckSuit("terraria", stats) then
+--         stats.hunger_rate = stats.hunger_rate + 0.2
+--     end
+
+--     -- 应用位面防御，因为饥荒联机版本身有bug，如果同时存在三个位面防御装备，被位面伤害打会导致无限循环卡死的bug
+--     -- 所以背包不能直接加，直接给背包携带者增加，弄成携带buff
+--     -- if stats.planardefense and stats.planardefense > 0 then
+--     --     if not inst.components.planardefense then
+--     --         inst:AddComponent("planardefense")
+--     --         devourer_utils.debug_print("[组件] 添加位面防御组件")
+--     --     end
+--     --     inst.components.planardefense:SetBaseDefense(stats.planardefense)
+--     --     devourer_utils.debug_print(string.format("[位面防御] 设置防御值: %.1f", stats.planardefense))
+--     -- end
+
+--     -- 应用防水
+--     if stats.waterproof and stats.waterproof > 0 then
+--         if not inst.components.waterproofer then
+--             inst:AddComponent("waterproofer")
+--             devourer_utils.debug_print("[组件] 添加防水组件")
+--         end
+--         inst.components.waterproofer:SetEffectiveness(stats.waterproof)
+--         devourer_utils.debug_print(string.format("[防水] 设置效果: %.0f%%", stats.waterproof * 100))
+--     end
+
+--     -- 应用移速
+--     if stats.speed and stats.speed > 0 then
+--         if not inst.components.equippable then
+--             inst:AddComponent("equippable")
+--             devourer_utils.debug_print("[Devourer] 可装备组件被其他Mod移除，重新添加避免报错")
+--         end
+--         local maxSpeed = TUNING.DEVOURER_BODY_EFFECT.SPEED > 0 and TUNING.DEVOURER_BODY_EFFECT.SPEED or 9999
+--         local speed = 1 + math.min(stats.speed, maxSpeed)
+--         inst.components.equippable.walkspeedmult = speed
+--         devourer_utils.debug_print(string.format("[移速] 设置加成: %.0f%%", (speed - 1) * 100))
+--     end
+
+--     -- 应用保鲜
+--     if stats.preserver and stats.preserver > 0 then
+--         if not inst.components.preserver then
+--             inst:AddComponent("preserver")
+--             devourer_utils.debug_print("[组件] 添加保鲜组件")
+--         end
+--         local rate = 1 - stats.preserver -- 转换为腐败率
+--         inst.components.preserver:SetPerishRateMultiplier(rate)
+--         devourer_utils.debug_print(string.format("[保鲜] 设置腐败率: %.0f%%", rate * 100))
+--     end
+
+--     -- 应用防雷
+--     if stats.insulated then
+--         if not inst.components.equippable then
+--             inst:AddComponent("equippable")
+--             devourer_utils.debug_print("[Devourer] 可装备组件被其他Mod移除，重新添加避免报错")
+--         end
+--         inst.components.equippable.insulated = true
+--         devourer_utils.debug_print("已启用防雷效果")
+--     end
+
+--     -- 应用精神恢复
+--     if stats.dapperness and stats.dapperness > 0 then
+--         if not inst.components.equippable then
+--             inst:AddComponent("equippable")
+--             devourer_utils.debug_print("[Devourer] 可装备组件被其他Mod移除，重新添加避免报错")
+--         end
+--         local rate = stats.dapperness / 0.9 / 60
+--         inst.components.equippable.dapperness = rate
+--         devourer_utils.debug_print(string.format("[精神] 每分钟恢复: %.1f", stats.dapperness))
+--     end
+
+--     -- 应用无限堆叠
+--     if stats.stacksize then
+--         inst.components.container:EnableInfiniteStackSize(true)
+--         devourer_utils.debug_print("[功能] 已启用无限堆叠")
+--     end
+
+--     -- 作祟复活
+--     if stats.rebirth then
+--         if not inst.components.hauntable then
+--             inst:AddComponent("hauntable")
+--         end
+--         inst.components.hauntable.onhaunt = function(inst, doer)
+--             if TheWorld.ismastersim then
+--                 self:Rebirth(doer) -- 触发复活
+--             end
+--         end
+--     elseif inst.components.hauntable then
+--         inst:RemoveComponent("hauntable")
+--     end
+
+--     if (stats.basereflect and stats.basereflect > 0) or (stats.planarreflect and stats.planarreflect > 0) or (stats.specialreflect and stats.specialreflect > 0) then
+--         self:ChangeSingleReflect(self:CheckControlSwitch("reflect", 1) and true or false)
+--     end
+
+--     if stats.shadowlevel and stats.shadowlevel > 0 then 
+--         if not inst.components.shadowlevel then
+--             inst:AddComponent("shadowlevel")
+--         end
+--         inst.components.shadowlevel:SetDefaultLevel(stats.shadowlevel)
+--     end
+
+--     -- 添加特殊标签
+--     local function AddTagWithLog(tag, desc)
+--         if stats[tag] and not inst:HasTag(tag) then
+--             inst:AddTag(tag)
+--             devourer_utils.debug_print(string.format("[标签] 已添加: %s (%s)", tag, desc))
+--         end
+--     end
+--     AddTagWithLog("goggles", "防沙尘暴/星象风暴")
+--     AddTagWithLog("shadowdominance", "影怪无仇恨")
+--     AddTagWithLog("gestaltprotection", "免疫月灵攻击")
+--     AddTagWithLog("heavyarmor", "免疫击飞")
+--     AddTagWithLog("acidrainimmune", "免疫酸雨")
+--     AddTagWithLog("bramble_resistant", "免疫荆棘伤害")
+--     AddTagWithLog("junk", "免疫垃圾堆伤害")
+--     AddTagWithLog("manrabbitscarer", "兔人恐惧")
+--     AddTagWithLog("rabbitdisguise", "兔子伪装")
+--     AddTagWithLog("hidesmeats", "肉类隐藏")
+--     if self:CheckSuit("miasmaimmune", stats) then
+--         AddTagWithLog("miasmaimmune", "黑暗瘴气免疫")
+--     end
+--     AddTagWithLog("devourer_bee", "蜜蜂之友")
+--     -- AddTagWithLog("devourer_pig_friend", "猪人之友")
+
+--     -- 勋章兼容
+--     if stats.chaos_defense and stats.chaos_defense > 0 and stats.chaos_bonus and stats.chaos_bonus > 0 then
+--         if self.mod.medal then
+--             devourer_utils.debug_print("[Devourer] medal_chaosdefense组件已注册，可以用！")
+            
+--             if not inst.components.medal_chaosdefense then
+--                 inst:AddComponent("medal_chaosdefense")
+--             end
+--             if inst.components.medal_chaosdefense.SetBaseDefense then
+--                 local chaos_defense = Get_Reduce(stats.chaos_defense) * stats.chaos_bonus * 2.5
+--                 inst.components.medal_chaosdefense:SetBaseDefense(chaos_defense)
+--             end
+--         else
+--             devourer_utils.debug_print("[Devourer] medal_chaosdefense未注册！")
+--         end
+--     end
+
+--     self.stats = stats
+--     -- devourer_utils.debug_print("[背包升级] 属性统计表已保存")
+
+--     devourer_utils.debug_print("[Debug] stats firedreduction:", stats and stats.firedreduction or "nil")
+--     -- 刷新装备状态
+--     if inst.components.equippable and inst.components.equippable:IsEquipped() then
+--         if owner and inst.is_loaded then
+--             -- devourer_utils.debug_print("[装备] 正在刷新装备者状态")
+--             self:EquipUpdate(inst, owner)
+--         else
+--             -- devourer_utils.debug_print("[信息] 当前没有装备者，无法刷新装备属性")
+--         end
+--     else
+--         -- devourer_utils.debug_print("[信息] 背包未装备，跳过属性刷新")
+--     end
+
+--     -- 升级格子
+--     if self.stats.level > self.packlv.y then
+--         self.packlv.y = self.stats.level
+--         return true
+--     end
+
+--     -- devourer_utils.debug_print("[背包升级] 升级处理完成")
+-- end
+
+-- local function InsertLevelEffectDesc(effectKey, effects, new_desc, current_lv, allowed_effects)
+--     if current_lv == 3 or allowed_effects[effectKey] then
+--         table.insert(effects, new_desc)
+--     else
+--         if devourer_configs.level_up.lv2.effect[effectKey] then
+--             table.insert(effects, new_desc..STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG.UP_LV2_UNLOCK)
+--         else
+--             table.insert(effects, new_desc..STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG.UP_LV3_UNLOCK)
+--         end
+--     end
+-- end
+-- function Devourer:GetEffectDescription(prefab, to_consume)
+--     if not self or not self.upgrade_effects or not self.upgrade_effects[prefab] then
+--         return STRINGS.DP_DEVOURER_HAND.WAIT_UNLOCK or "等待解锁"
+--     end
+--     local effect = self.upgrade_effects[prefab]
+--     local current_lv = self.packlv.x
+--     local allowed_effects = self._allowed_effects[current_lv] or {}  -- 防御性处理
+
+--     local effects = {}
+
+--     -- 数值效果处理（添加调试日志）
+--     for k, v in pairs(effect) do
+--         if self:CheckEffect(k) and not devourer_configs.excluded_attrs[k] then
+--             local formatStr = STRINGS.DP_DEVOURER_HAND.EFFECTS[k]
+--             if formatStr then
+--                 -- 数值处理
+--                 if type(v) == "number" then
+--                     local displayValue = devourer_configs.percent_effects[k] and v * 100 or v
+--                     if to_consume and to_consume > 1 then
+--                         displayValue = displayValue * to_consume
+--                     end
+--                     if k == "aoereflect" then
+--                         displayValue = self._cooldown_timers.aoereflect - (self.stats.aoereflect or 0)
+--                     end
+--                     if devourer_configs.suits[k] and devourer_configs.suits[k] > 0 then
+--                         local suit_max = devourer_configs.suits[k]
+--                         local suit_cur = self.stats[k] or 1
+--                         if suit_max > suit_cur then
+--                             local step_des = formatStr..tostring(suit_cur).."/"..tostring(suit_max)
+--                             InsertLevelEffectDesc(k, effects, step_des, current_lv, allowed_effects)
+--                         else
+--                             InsertLevelEffectDesc(k, effects, formatStr, current_lv, allowed_effects)
+--                         end
+--                     else
+--                         -- table.insert(effects, formatStr:format(displayValue))
+--                         InsertLevelEffectDesc(k, effects, formatStr:format(displayValue), current_lv, allowed_effects)
+--                     end
+--                 elseif v == true then
+--                     -- table.insert(effects, formatStr)
+--                     InsertLevelEffectDesc(k, effects, formatStr, current_lv, allowed_effects)
+--                 end
+--             end
+--         end
+--     end
+
+--     return #effects > 0 and table.concat(effects, "，") or STRINGS.DP_DEVOURER_HAND.WAIT_UNLOCK
+-- end
+
+-- -- 创建缓存表
+-- local cached_roles = {}
+-- local cached_mods = {}
+-- -- 预定义文本格式化函数（不依赖局部变量）
+-- local function formatItemText(base_name, extra_info, remaining)
+--     if extra_info and extra_info ~= "" then
+--         extra_info = "(" .. extra_info .. ")"
+--     else
+--         extra_info = ""
+--     end
+--     return base_name .. extra_info .. (remaining or "")
+-- end
+
+-- function Devourer:ShowUnDevouredItems()
+--     local cooldown_type = "gold"
+--     local can_use, now = CheckCooldown(self, cooldown_type)
+--     if not can_use then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.COOLDOWN[cooldown_type])
+--         return 
+--     end
+--     self._cooldown_timers[cooldown_type].last_time = now
+
+--     local STRINGS_UI = STRINGS.DP_DEVOURER_HAND.UI
+--     local current_lv = self.packlv.x
+--     local msg_lines = {}
+
+--     -- 1. 获取当前等级所需材料
+--     local lv_key = "lv"..current_lv
+--     local required_items = devourer_configs.level_up[lv_key] and devourer_configs.level_up[lv_key].item or {}
+
+--     local owner = self.inst.components.inventoryitem:GetGrandOwner()
+--     local owner_role = owner and owner.prefab
+    
+--     -- 2. 优先收集当前等级进化材料
+--     local priority_items = {}
+--     for prefab in pairs(required_items) do
+--         local effect = self.upgrade_effects[prefab]
+--         if effect and (not effect.enab or (effect.max and (effect.cur or 0) < effect.max)) then
+--             local item_name = STRINGS.NAMES[string.upper(prefab)] or prefab
+--             local remaining = effect.max and STRINGS_UI.MORE_TIMES:format(effect.max - (effect.cur or 0)) or ""
+--             table.insert(priority_items, item_name .. remaining)
+--             if #priority_items >= 10 then break end
+--         end
+--     end
+
+--     -- 3. 随机收集其他物品
+--     local raw_other_items = {}
+--     if #priority_items < 10 then
+--         local candidate_keys = {}
+--         -- 收集候选key
+--         for prefab, effect in pairs(self.upgrade_effects or {}) do
+--             -- 排除食物（检查是否有 hp/sanity/hunger 属性）
+--             local is_food = (effect.hp or effect.sanity or effect.hunger) and true or false
+--             -- 排除模组、角色专属、食物
+--             if not required_items[prefab] -- 排除进化材料
+--             and not devourer_configs.NotShowUnItems[prefab] -- 排除不显示的物品
+--             and not effect.mod -- 排除Mod物品
+--             and not is_food  -- 排除食物
+--             and (not effect.event or self.event[effect.event]) -- 已开启活动的物品，或者非活动物品
+--             and (not effect.role or not owner or effect.role == owner_role) then
+--                 if not effect.enab or (effect.max and (effect.cur or 0) < effect.max) then
+--                     table.insert(candidate_keys, prefab)
+--                 end
+--             end
+--         end
+--         -- 随机选择
+--         for i = #candidate_keys, math.max(1, #candidate_keys - (10 - #priority_items) + 1), -1 do
+--             local rand_idx = math.random(i)
+--             local prefab = candidate_keys[rand_idx]
+--             local effect = self.upgrade_effects[prefab]
+--             local item_name = STRINGS.NAMES[string.upper(prefab)] or prefab
+--             local remaining = effect.max and STRINGS_UI.MORE_TIMES:format(effect.max - (effect.cur or 0)) or ""
+--             local event = effect.event and "(" .. STRINGS.DP_DEVOURER_HAND.EVENT[effect.event] .. ")" or ""
+--             table.insert(raw_other_items, item_name .. event .. remaining)
+--             candidate_keys[rand_idx] = candidate_keys[i]
+--         end
+--     end
+
+--     -- 4. 合并显示列表
+--     local display_items = {}
+--     for _, item in ipairs(priority_items) do table.insert(display_items, item) end
+--     for _, item in ipairs(raw_other_items) do table.insert(display_items, item) end
+
+--     -- 5. 构建消息
+--     if #display_items == 0 then
+--         table.insert(msg_lines, STRINGS_UI.FULLY_UPGRADED)
+--     else
+--         if #priority_items > 0 then
+--             -- local next_desc
+--             -- if current_lv < 3 and STRINGS.NAMES.DEVOURER_BODY_NAMES[(current_lv+1)] then
+--             --     next_desc = " -> "..STRINGS.NAMES.DEVOURER_BODY_NAMES[(current_lv+1)]
+--             -- end
+--             table.insert(msg_lines, STRINGS_UI.UPGRADE_MATERIALS)
+--             table.insert(msg_lines, table.concat(priority_items, "，"))
+--         end
+--         if #display_items > #priority_items then
+--             table.insert(msg_lines, #priority_items > 0 and STRINGS_UI.OTHER_MATERIALS or STRINGS_UI.OTHER_MATERIALS)
+--             table.insert(msg_lines, table.concat({unpack(display_items, #priority_items + 1)}, "，"))
+--         end
+--     end
+
+--     -- 6. 补充推荐物品（优先模组→角色→食物）
+--     if #display_items < 10 then
+--         local recommended_items = {}
+--         local needed = math.min(5, 10 - #display_items)
+        
+--         -- 分类收集候选
+--         local mod_candidates = {}   -- 模组物品
+--         local role_candidates = {}  -- 角色物品
+--         local food_candidates = {}  -- 食物物品
+--         for prefab, effect in pairs(self.upgrade_effects or {}) do
+--             -- 模组物品
+--             if not effect.enab or (effect.max and (effect.cur or 0) < effect.max) then
+--                 if effect.mod and devourer_configs.mod_check[effect.mod] then
+--                     if not cached_mods[effect.mod] then
+--                         cached_mods[effect.mod] = self.mod[effect.mod]
+--                     end
+--                     if cached_mods[effect.mod] then
+--                         table.insert(mod_candidates, {
+--                             prefab = prefab,
+--                             mod_name = STRINGS.DP_DEVOURER_HAND.MOD[effect.mod] or effect.mod
+--                         })
+--                     end
+--                 -- 其他角色物品
+--                 elseif effect.role and owner_role and effect.role ~= owner_role then
+--                     table.insert(role_candidates, {
+--                         prefab = prefab,
+--                         role_name = cached_roles[effect.role] or (STRINGS.NAMES[string.upper(effect.role)] or effect.role)
+--                     })
+--                     cached_roles[effect.role] = role_candidates[#role_candidates].role_name
+--                 -- 食物类物品，需要判断是否活动，活动未开启则不显示
+--                 elseif (effect.hp or effect.sanity or effect.hunger) and (not effect.event or self.event[effect.event]) then
+--                     table.insert(food_candidates, {
+--                         prefab = prefab
+--                     })
+--                 end
+--             end
+--         end
+
+--         -- (1) 优先模组物品
+--         local selected = 0
+--         for i = #mod_candidates, math.max(1, #mod_candidates - needed + 1), -1 do
+--             local rand_idx = math.random(i)
+--             local candidate = mod_candidates[rand_idx]
+--             local effect = self.upgrade_effects[candidate.prefab]
+--             local remaining = effect.max and STRINGS_UI.MORE_TIMES:format(effect.max - (effect.cur or 0)) or ""
+--             table.insert(recommended_items, formatItemText(
+--                 STRINGS.NAMES[string.upper(candidate.prefab)] or candidate.prefab,
+--                 candidate.mod_name, -- 模组名称
+--                 remaining
+--             ))
+--             mod_candidates[rand_idx] = mod_candidates[i]
+--             selected = selected + 1
+--             if selected >= needed then break end
+--         end
+
+--         -- (2) 补充食物
+--         if selected < needed then
+--             for i = #food_candidates, math.max(1, #food_candidates - (needed - selected) + 1), -1 do
+--                 local rand_idx = math.random(i)
+--                 local candidate = food_candidates[rand_idx]
+--                 local effect = self.upgrade_effects[candidate.prefab]
+--                 local remaining = effect.max and STRINGS_UI.MORE_TIMES:format(effect.max - (effect.cur or 0)) or ""
+--                 local event = effect.event and STRINGS.DP_DEVOURER_HAND.EVENT[effect.event] or ""
+--                 table.insert(recommended_items, formatItemText(
+--                     STRINGS.NAMES[string.upper(candidate.prefab)] or candidate.prefab,
+--                     event, -- 部分食物可能是活动食物
+--                     remaining
+--                 ))
+--                 food_candidates[rand_idx] = food_candidates[i]
+--                 selected = selected + 1
+--                 if selected >= needed then break end
+--             end
+--         end
+
+--         -- (3) 补充其他角色
+--         if selected < needed then
+--             for i = #role_candidates, math.max(1, #role_candidates - (needed - selected) + 1), -1 do
+--                 local rand_idx = math.random(i)
+--                 local candidate = role_candidates[rand_idx]
+--                 local effect = self.upgrade_effects[candidate.prefab]
+--                 local remaining = effect.max and STRINGS_UI.MORE_TIMES:format(effect.max - (effect.cur or 0)) or ""
+--                 table.insert(recommended_items, formatItemText(
+--                     STRINGS.NAMES[string.upper(candidate.prefab)] or candidate.prefab,
+--                     candidate.role_name,    -- 角色名称
+--                     remaining
+--                 ))
+--                 role_candidates[rand_idx] = role_candidates[i]
+--                 selected = selected + 1
+--                 if selected >= needed then break end
+--             end
+--         end
+
+--         if #recommended_items > 0 then
+--             table.insert(msg_lines, STRINGS_UI.OTHER_ITEMS)
+--             table.insert(msg_lines, table.concat(recommended_items, "，"))
+--         end
+--     end
+
+--     -- 7. 发送公告
+--     TheNet:Announce(table.concat(msg_lines, "\n"))
+-- end
+
+-- function Devourer:_SyncUpgradeEffects(key, enab, cur)
+--     -- 单个key同步（无需分片）
+--     if key then
+--         if enab == nil then
+--             enab = true
+--         end
+--         local sync_data = {
+--             [key] = {
+--                 e = enab,
+--                 c = cur
+--             }
+--         }
+--         devourer_utils.debug_print("Devourer _SyncUpgradeEffects key:",key,",enab:",enab,",cur:",cur)
+--         self.inst.replica.devourer:_SyncUpgradeEffects(sync_data)
+--         return
+--     end
+--     -- 全量同步
+--     local batch = {}
+--     for prefab, effect in pairs(self.upgrade_effects) do
+--         if effect.enab then
+--             batch[prefab] = {
+--                 e = true,
+--                 c = effect.cur
+--             }
+--         end
+--     end
+--     self.inst.replica.devourer:_SyncUpgradeEffects(batch)
+-- end
+
+-- function Devourer:SetTreadWater(enable)
+--     local owner = self and self.inst.components.inventoryitem:GetGrandOwner()
+--     if not owner or not owner.Physics then
+--         return
+--     end
+--     -- ===== 物理系统设置（通用逻辑） =====
+--     owner.Physics:ClearCollisionMask()
+--     owner.Physics:CollidesWith(enable and COLLISION.GROUND or COLLISION.WORLD)
+--     for _, mask in ipairs({COLLISION.OBSTACLES, COLLISION.SMALLOBSTACLES, COLLISION.CHARACTERS, COLLISION.GIANTS}) do
+--         owner.Physics:CollidesWith(mask)
+--     end
+--     owner.Physics:Teleport(owner.Transform:GetWorldPosition())
+
+--     -- 溺水组件控制
+--     if owner.components.drownable then
+--         owner.components.drownable.enabled = not enable
+--     end
+--     -- 没有饥饿组件则不处理
+--     if not owner.components.hunger then
+--         return
+--     end
+--     -- ===== 饥饿系统（分洞穴/非洞穴） =====
+--     if enable then
+--         -- -- 先移除，避免出问题
+--         -- owner.components.hunger.burnratemodifiers:RemoveModifier(
+--         --     self.inst,
+--         --     "devourer_body_treadwater"
+--         -- )
+--         local is_cave = TheWorld:HasTag("cave")
+--         local hunger_rate = is_cave and voidwalk_hungerrate or treadwater_hungerrate
+--         local reduce_hunger = is_cave and self.stats.voidwalk or self.stats.treadwater
+--         local cost_multiplier = math.max(hunger_rate - reduce_hunger, 1)
+
+--         -- 调试输出
+--         devourer_utils.debug_print(string.format("[Devourer] %s踏水状态 - 类型: %s 饥饿倍率: %.2f",
+--             owner.name,
+--             is_cave and "洞穴" or "地表",
+--             cost_multiplier))
+--         -- 设置饥饿消耗倍率
+--         owner.components.hunger.burnratemodifiers:SetModifier(
+--             self.inst,
+--             cost_multiplier,
+--             "devourer_body_treadwater" 
+--         )
+--     else
+--         owner.components.hunger.burnratemodifiers:RemoveModifier(
+--             self.inst,
+--             "devourer_body_treadwater"
+--         )
+--     end
+--     self.control_switch.tread_water = enable
+-- end
+
+-- -- 月岩检查已生效属性
+-- function Devourer:_HandleMoonrockCheck()
+--     local cooldown_type = "moonrock"
+--     local can_use, now = CheckCooldown(self, cooldown_type)
+--     if not can_use then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.COOLDOWN[cooldown_type])
+--         return
+--     end
+--     self._cooldown_timers[cooldown_type].last_time = now
+
+--     local numeric_totals = {}
+--     local boolean_effects = {}
+
+--     -- 统一处理效果累加
+--     for prefab_name, effect_data in pairs(self.upgrade_effects) do
+--         if effect_data.enab and (not effect_data.max or effect_data.cur > 0) then
+--             for stat, value in pairs(effect_data) do
+--                 if self:CheckEffect(stat) and not devourer_configs.excluded_attrs[stat] then
+--                     if type(value) == "number" then
+--                         numeric_totals[stat] = (numeric_totals[stat] or 0) + (value * (effect_data.cur or 1))
+--                     elseif type(value) == "boolean" and value then
+--                         local effect_str = STRINGS.DP_DEVOURER_HAND.EFFECTS[stat]
+--                         if effect_str and not boolean_effects[stat] then
+--                             boolean_effects[stat] = effect_str
+--                         end
+--                     end
+--                 end
+--             end
+--         end
+--     end
+
+--     local current_lv = self.packlv.x
+--     -- 生成显示文本
+--     local msg = BuildEffectMessage(self, numeric_totals, boolean_effects ,current_lv)
+--     -- self.inst.components.talker:Say(msg)
+--     TheNet:Announce(msg)
+-- end
+
+-- -- 处理踏水功能
+-- function Devourer:_HandleTreadWater()
+--     local owner = self and self.inst.components.inventoryitem:GetGrandOwner()
+--     if not owner then return end
+--     local is_cave = TheWorld:HasTag("cave")
+--     if is_cave and (not self.stats.voidwalk or self.stats.voidwalk <= 0) then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.NOT_TREADWATER_CAVE)
+--         return
+--     elseif not is_cave and (not self.stats.treadwater or self.stats.treadwater <= 0) then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.NOT_TREADWATER)
+--         return
+--     end
+--     -- 切换踏水状态
+--     local new_state = not self.control_switch.tread_water
+    
+--     -- 设置实际效果
+--     self:SetTreadWater(new_state)
+    
+--     -- 不同状态提示
+--     if new_state then
+--         local hunger_rate = is_cave and voidwalk_hungerrate or treadwater_hungerrate
+--         local reduce_hunger = is_cave and self.stats.voidwalk or self.stats.treadwater
+--         local cost_multiplier = math.max(hunger_rate - reduce_hunger, 1)
+--         if is_cave then
+--             self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.TREADWATER_ON_CAVE:format((cost_multiplier - 1) * 100))
+--         else
+--             self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.TREADWATER_ON:format((cost_multiplier - 1) * 100))
+--         end
+--     else
+--         if is_cave then
+--             self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.TREADWATER_OFF_CAVE)
+--         else
+--             self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.TREADWATER_OFF)
+--         end
+--     end
+-- end
+
+-- function Devourer:GetLv()
+-- 	return self.packlv.x, self.packlv.y, self.packlv.z
+-- end
+
+-- function Devourer:SetPackLv(x, y, z)
+-- 	local container = self.inst.components.container
+-- 	if container ~= nil then 
+--         local new_x = x or self.packlv.x or 2
+--         local new_y = y or self.packlv.y or 1
+--         self.packlv:_ctor(new_x, new_y, (z or self.packlv.z or 1))
+--         self.inst.replica.devourer:SetPackLv(self.packlv)
+--         self:UpdateWidget()
+-- 		return true
+-- 	end
+-- 	return false
+-- end
+-- function Devourer:GetSlot()
+--     local lv_x, lv_y_old, lv_z = self:GetLv()
+--     local slot_set = devourer_configs.pack_slot_set[TUNING.DEVOURER_BODY_MAX_SLOTS]
+--     local lv_y = math.min(lv_x + lv_y_old, slot_set.y)   -- 这里是为了避免旧档2*9导致最终变成3*10，超过饥荒联机版的格子最大数限制
+--     if lv_x >= 3 then
+--         lv_x = math.min(3, slot_set.x)
+--     else
+--         lv_x = math.min(2, slot_set.x)
+--     end
+--     return lv_x, lv_y, lv_z
+-- end
+-- local params = {}
+-- function Devourer:UpdateWidget()
+-- 	local container = self.inst.components.container
+-- 	if container == nil then return end
+
+--     local lv_x, lv_y, lv_z = self:GetSlot()
+-- 	local widget = setmetatable({}, {__index = container.widget})
+-- 	local lv_code = lv_x + bit.lshift(lv_y, 6)
+
+--     if params[self.inst.prefab] == nil then
+--         params[self.inst.prefab] = {}
+--     end
+
+--     if widget.slotbg ~= nil and widget.slotbg[1] ~= nil then
+--         local generic = widget.slotbg[1]
+--         for k, v in pairs(widget.slotbg) do
+--             if v.image ~= generic.image or v.atlas ~= generic.atlas then
+--                 generic = nil
+--             end
+--         end
+--         --container.widget.slotbg.generic = generic
+--         if generic then
+--             widget.slotbg = generic
+--             widget.slotbg.generic = true
+--         end
+--     end
+
+--     -- 我这里直接用固定的坎普斯背包的这些参数
+--     local sep = Vector3(75.00, 75.00, 0.00)
+--     local shift_offset = Vector3(124.50, -15.00, -0.00)
+--     local scale_offset = Vector3(1.00, 1.00, 0.00)
+
+--     widget.pos = Vector3(0, widget.pos.y, 0)
+--     widget.pos.x = math.floor((self.inst.baselv.x - lv_x) * 23) - 92
+
+--     local lv_x_fix = (lv_x > self.inst.baselv.x) and (lv_x - self.inst.baselv.x) or 0
+--     local lv_y_fix = lv_x_fix > 0 and (-8 * lv_x_fix) or ((lv_x > 1) and (lv_x-1) * 3 or 0)
+--     -- x轴，负数为右移背景，正数为左移背景
+--     widget.bgshift = Vector3(lv_x / self.inst.baselv.x * shift_offset.x + lv_y_fix, lv_y / self.inst.baselv.y * shift_offset.y + 100 + lv_y * 0.5, 1)
+--     widget.bgscale = Vector3(lv_x / self.inst.baselv.x * scale_offset.x - (lv_x_fix * 0.1), lv_y / self.inst.baselv.y * scale_offset.y, 1)
+
+--     local init_x = -(lv_x + 1) * math.floor(sep.x / 2)
+--     local init_y = -(lv_y + 1) * math.floor(sep.y / 2)
+    
+--     local current_slots = self.inst.components.container and self.inst.components.container.GetNumSlots and self.inst.components.container:GetNumSlots()
+--         or self.inst.replica.container and self.inst.replica.container.GetNumSlots and self.inst.replica.container:GetNumSlots() or 4
+--     devourer_utils.debug_print("[Devourer:UpdateWidget] 当前格子数: ", current_slots, " 预期格子数: ", lv_x * lv_y)
+
+--     widget.slotpos = {}
+--     for y = lv_y, 1, -1 do
+--         for x = 1, lv_x do
+--             table.insert(widget.slotpos, Vector3(x * sep.x + init_x, y * sep.y + init_y + 100, 0))
+--         end
+--     end
+
+-- 	container:Close()
+-- 	ModCompat(container, widget)
+
+--     local owner = self.inst.components.inventoryitem and self.inst.components.inventoryitem:GetGrandOwner()
+--     devourer_utils.debug_print("[Devourer:UpdateWidget] 更新背包格子，当前拥有者: ", owner and owner.name or owner and owner.userid or "无")
+--     if owner and container.Open then
+--         local ok = pcall(function()
+--             container.Open(owner)
+--         end)
+--         if not ok then
+--             devourer_utils.debug_print("Devourer 更新格子之后打开报错")
+--         end
+--     end
+-- end
+-- -- 更新反射状态
+-- function Devourer:ChangeReflect()
+--     -- 检查是否有任何反射伤害功能开启
+--     if (not self.stats.basereflect or self.stats.basereflect <= 0) 
+--         and (not self.stats.planarreflect or self.stats.planarreflect <= 0) 
+--         and (not self.stats.specialreflect or self.stats.specialreflect <= 0) 
+--         and (not self.stats.aoereflect or self.stats.aoereflect <= 0) then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.AOE_REFLECT.disabled)
+--         return
+--     end
+    
+--     -- 获取当前反射状态
+--     local current = self.control_switch.reflect or 0
+    
+--     -- 确定下一个状态
+--     local nextState
+--     if current == 0 then
+--         -- 从0切换到1需要检查单体反射是否开启
+--         if (self.stats.basereflect and self.stats.basereflect > 0) 
+--             or (self.stats.planarreflect and self.stats.planarreflect > 0) 
+--             or (self.stats.specialreflect and self.stats.specialreflect > 0) then
+--             nextState = 1
+--         else
+--             -- 单体反射未开启但AOE反射开启，直接跳到2
+--             nextState = 2
+--         end
+--     elseif current == 1 then
+--         -- 从1切换到2需要检查AOE反射是否开启
+--         if self.stats.aoereflect and self.stats.aoereflect > 0 then
+--             nextState = 2
+--         else
+--             -- AOE反射未开启，回到0
+--             nextState = 0
+--         end
+--     else -- current == 2
+--         -- 从2回到0
+--         nextState = 0
+--     end
+    
+--     -- 更新状态并显示相应消息
+--     self.control_switch.reflect = nextState
+--     local msg
+--     if nextState == 1 then
+--         self:ChangeSingleReflect(true)
+--         msg = STRINGS.DP_DEVOURER_HAND.AOE_REFLECT.one
+--     elseif nextState == 2 then
+--         self:ChangeSingleReflect(true)
+--         msg = STRINGS.DP_DEVOURER_HAND.AOE_REFLECT.aoe
+--     else
+--         self:ChangeSingleReflect(false)
+--         msg = STRINGS.DP_DEVOURER_HAND.AOE_REFLECT.off
+--     end
+    
+--     self.inst.components.talker:Say(msg)
+--     -- TheNet:Announce(msg)
+-- end
+-- -- 精神状态切换
+-- function Devourer:ChangeSanityStatus(new_status)
+--     local owner = self and self.inst.components.inventoryitem:GetGrandOwner()
+--     if not owner or owner.components.sanity == nil or not self.inst then return end
+
+--     local msg
+--     if not new_status then  -- 如果没有固定状态就按顺序切换，有固定状态就直接变
+--         -- 检查是否有可切换的状态
+--         if not self.stats.zerosanity and (not self.stats.lunar or self.stats.lunar < 5) then
+--             self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.SANITY_CHANGE.NOT)
+--             return
+--         end
+
+--         -- 获取当前状态
+--         local current_status = self.control_switch.sanity_status or 0
+--         new_status = current_status
+--         local lunar_open = self.upgrade_effects.alterguardianhat.enab and self.stats.lunar and self.stats.lunar >= 5 or false
+--         local zero_open = self.stats.zerosanity or false
+--         -- 状态切换逻辑（顺序：正常 → 启迪 → 0 → 正常...）
+--         if current_status == 0 then
+--             if lunar_open then
+--                 new_status = 1  -- 正常→疯狂
+--                 msg = STRINGS.DP_DEVOURER_HAND.SANITY_CHANGE.TO_LUNAR
+--             elseif zero_open then
+--                 new_status = 2   -- 正常→0（仅在无疯狂时可选）
+--                 msg = STRINGS.DP_DEVOURER_HAND.SANITY_CHANGE.TO_ZERO
+--             end
+--         elseif current_status == 1 then
+--             if zero_open then
+--                 new_status = 2   -- 疯狂→0
+--                 msg = STRINGS.DP_DEVOURER_HAND.SANITY_CHANGE.TO_ZERO
+--             else
+--                 new_status = 0 -- 疯狂→正常（若无0模式）
+--                 msg = STRINGS.DP_DEVOURER_HAND.SANITY_CHANGE.TO_NORMAL
+--             end
+--         elseif current_status == 2 then
+--             new_status = 0      -- 0→正常
+--             msg = STRINGS.DP_DEVOURER_HAND.SANITY_CHANGE.TO_NORMAL
+--         end
+--     end
+
+--     -- 统一处理Sanity效果
+--     self:ApplySanityEffects(self.inst, owner, new_status)
+
+--     -- 更新状态
+--     self.control_switch.sanity_status = new_status
+
+--     if msg then
+--         self.inst.components.talker:Say(msg)
+--         TheNet:Announce(msg)
+--     end
+-- end
+
+-- function Devourer:ApplySanityEffects(inst, owner, new_status)
+--     -- 清除所有残留效果
+--     owner.components.sanity:SetInducedLunacy(inst, false)
+--     owner.components.sanity:EnableLunacy(false, "lunacyhat")
+--     inst:RemoveTag("lunarseedmaxed")
+--     owner.components.sanity:SetInducedInsanity(inst, false)
+--     -- 应用新状态
+--     if new_status == 2 then
+--         owner.components.sanity:SetInducedInsanity(self.inst, true)
+--         local stats = inst.components.devourer and inst.components.devourer.stats
+--         if stats and stats.shadowdominance and not owner:HasTag("shadowdominance") then
+--             owner:AddTag("shadowdominance")
+--             devourer_utils.debug_print("[标签] shadowdominance已添加")
+--         end
+--     elseif new_status == 1 then
+--         owner.components.sanity:SetInducedLunacy(self.inst, true)
+--         owner.components.sanity:EnableLunacy(true, "lunacyhat")
+--         inst:AddTag("lunarseedmaxed")
+--     end
+-- end
+-- function Devourer:ChangeAreaAttackStatus()
+--     if not self:CheckSuit("shadow")  then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.AOE_ATTACK.disabled)
+--         return
+--     end
+-- 	self.control_switch.area_attack = not self.control_switch.area_attack
+--     local msg = self.control_switch.area_attack and STRINGS.DP_DEVOURER_HAND.AOE_ATTACK.on or STRINGS.DP_DEVOURER_HAND.AOE_ATTACK.off
+--     self.inst.components.talker:Say(msg)
+--     TheNet:Announce(msg)
+-- end
+-- function Devourer:ChangePigSummon()
+--     if not (self.stats and self.stats.fightpig) then
+--         self.inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.PIG_SUMMON.disabled)
+--         return
+--     end
+--     local current_time = GetTime()
+--     -- 如果之前调用过，检查是否冷却完成
+--     if self.last_summon_time then
+--         local time_since_last = current_time - self.last_summon_time
+--         if time_since_last < 5 then
+--             -- 冷却未结束，提示玩家
+--             self.inst.components.talker:Say(string.format(STRINGS.DP_DEVOURER_HAND.PIG_SUMMON.cooldown, math.ceil(5 - time_since_last)))
+--             return
+--         end
+--     end
+
+--     -- 执行召唤/取消召唤逻辑
+--     if self.pig and self.pig:IsValid() then
+--         self:Unsummon()
+--     else
+--         self:Summon()
+--     end
+
+--     -- 更新最后一次调用的时间
+--     self.last_summon_time = current_time
+-- end
+
+-- -- 吞噬
+-- function Devourer:OnDevourer(item)
+--     if not item or not item.prefab or not self.upgrade_effects then
+--         return false
+--     end
+--     local prefab = item.prefab
+--     local inst = self.inst
+--     -- 处理特殊物品
+--     if prefab == "goldnugget" then
+--         self:ShowUnDevouredItems()          -- 随机推荐物品
+--         return true
+--     elseif prefab == "rocks" then
+--         self:_HandleTreadWater()            -- 开关踏水
+--         return true
+--     elseif prefab == "moonrocknugget" then
+--         self:_HandleMoonrockCheck()         -- 检查已有属性
+--         return true
+--     elseif prefab == "stinger" then
+--         self:ChangeReflect()             -- 开关范围反伤
+--         return true
+--     elseif prefab == "nightmarefuel" then
+--         self:ChangeSanityStatus()             -- 精神状态变更（0，正常，启迪max）
+--         return true
+--     elseif prefab == "houndstooth" then
+--         self:ChangeAreaAttackStatus()             -- AOE攻击开关
+--         return true
+--     elseif prefab == "pigskin" then
+--         self:ChangePigSummon()             -- 召唤猪
+--         return true
+--     end
+
+--     local effect = self.upgrade_effects[prefab]
+--     local inst = self.inst
+--     if not effect then
+--         -- devourer_utils.debug_print(string.format("[升级系统] 错误: 物品%s不在升级配方中", prefab))
+--         inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.NOT_IN_RECIPE)
+--         return true
+--     end
+    
+--     if effect.enab == true then
+--         if effect.max == nil or effect.cur >= effect.max then
+--             -- devourer_utils.debug_print("[升级系统] 错误: 已达到最大升级次数")
+--             inst.components.talker:Say(STRINGS.DP_DEVOURER_HAND.ALREADY_MAX)
+--             return true
+--         end
+--     end
+--     -- 计算需要消耗的数量（核心逻辑）
+--     local to_consume = 1  -- 默认消耗1个（非堆叠物品）
+--     if item.components.stackable and item.components.stackable:StackSize() > 1 then
+--         -- 堆叠物品：可以消耗多个
+--         if self.upgrade_effects[prefab].max ~= nil then
+--             -- 有max限制时，计算最多能消耗多少个
+--             local remaining = self.upgrade_effects[prefab].max - (self.upgrade_effects[prefab].cur or 0)
+--             to_consume = math.min(remaining, item.components.stackable:StackSize())
+--         end
+--     end
+
+--     -- 更新cur值（仅在max存在时）
+--     if self.upgrade_effects[prefab].max ~= nil then
+--         self.upgrade_effects[prefab].cur = (self.upgrade_effects[prefab].cur or 0) + to_consume
+--     end
+
+--     -- 处理物品销毁（仅在not_remove为false时）
+--     if not effect.not_remove then
+--         if item.components.stackable and item.components.stackable:StackSize() > 1 then
+--             item.components.stackable:Get(to_consume):Remove()  -- 移除指定数量
+--         else
+--             item:Remove()  -- 非堆叠物品直接销毁
+--         end
+--     end
+
+--     -- 始终标记为已启用
+--     self.upgrade_effects[prefab].enab = true
+    
+--     -- 检查是否满足升级条件
+--     local can_level_up = self:CheckAllLevel(self.packlv.x)
+--     -- local can_level_up_y = false
+    
+--         -- 执行升级（属性应用）
+--     local can_level_up_y = self:Upgrade()
+    
+--     if prefab == "pig_coin" then
+--         self:Summon()
+--     end
+
+--     -- 生成特效
+--     local x, y, z = inst.Transform:GetWorldPosition()
+--     local fx
+--     if can_level_up then
+--         fx = SpawnPrefab("fx_book_light_upgraded")
+--     else
+--         if effect.level and effect.level > 0 then
+--             fx = SpawnPrefab("fx_book_research_station")
+--         elseif effect.stacksize then
+--             fx = SpawnPrefab("chestupgrade_stacksize_taller_fx")-- 弹性空间制造器特效
+--         else
+--             fx = SpawnPrefab("fx_book_temperature")
+--         end
+--     end
+--     fx.Transform:SetPosition(x, y, z)
+--     -- 生成效果描述
+--     local effectDesc = self:GetEffectDescription(prefab, to_consume)
+    
+--     local msg = STRINGS.DP_DEVOURER_HAND.DELICIOUS_BASE
+--     if effectDesc and effectDesc ~= "" then
+--         msg = msg .. effectDesc
+--     else
+--         msg = STRINGS.DP_DEVOURER_HAND.WAIT_UNLOCK
+--     end
+--     TheNet:Announce(msg)
+--     -- 添加升级效果提示
+--     if can_level_up or can_level_up_y then
+--         self:SetPackLv()
+--         if can_level_up then
+--             local current_lv = self.packlv.x
+--             local upgrade_msg = STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG.UP .. STRINGS.NAMES.DEVOURER_BODY_NAMES[current_lv] .. STRINGS.DP_DEVOURER_HAND.LEVEL_UP_MSG[current_lv]
+--             TheNet:Announce(upgrade_msg)
+--         end
+--     end
+--     -- 更新后同步（主机端执行）
+--     if TheWorld.ismastersim then
+--         self:_SyncUpgradeEffects(prefab, true, self.upgrade_effects[prefab].cur)
+--     end
+--     return true
+-- end
+
+-- -- 检查是否满足升级条件
+-- function Devourer:CheckAllLevel(current_lv)
+--     if current_lv >= 3 then  -- lv3 不处理
+--         return false
+--     end
+--     local new_level = current_lv
+--     local can_level_up = true
+--     if current_lv == 2 then
+--         for prefab, _ in pairs(devourer_configs.level_up["lv"..2].item) do
+--             -- 检查物品是否在 upgrade_effects 中，并且 enab 为 true
+--             if not self.upgrade_effects[prefab] or not self.upgrade_effects[prefab].enab then
+--                 can_level_up = false
+--                 break  -- 只要有一个不满足，直接退出循环
+--             end
+--         end
+--     elseif current_lv == 1 then
+--         for prefab, _ in pairs(devourer_configs.level_up["lv"..1].item) do
+--             -- 检查物品是否在 upgrade_effects 中，并且 enab 为 true
+--             if not self.upgrade_effects[prefab] or not self.upgrade_effects[prefab].enab then
+--                 can_level_up = false
+--                 break  -- 只要有一个不满足，直接退出循环
+--             end
+--         end
+--     end
+--     -- 如果满足条件，升级
+--     if can_level_up then
+--         local new_level = current_lv + 1
+--         if new_level == 2 then-- 判断下1升级2的是否需要2升级3
+--             for prefab, _ in pairs(devourer_configs.level_up["lv"..2].item) do
+--                 -- 检查物品是否在 upgrade_effects 中，并且 enab 为 true
+--                 if not self.upgrade_effects[prefab] or not self.upgrade_effects[prefab].enab then
+--                     can_level_up = false
+--                     break  -- 只要有一个不满足，直接退出循环
+--                 end
+--             end
+--             if can_level_up then
+--                 new_level = new_level + 1
+--             end
+--         end
+--         self.packlv.x = new_level
+--         self.inst.components.named:SetName(STRINGS.NAMES.DEVOURER_BODY_NAMES[new_level])
+--         return true
+--     end
+--     return false
+-- end
+
+-- function Devourer:UpdateLeader(owner)
+--     if not (self and self.pig and self.pig:IsValid()) then return end
+--     -- 恶液或者某些抢夺背包装备的怪物，没有leader组件，避免报错
+--     if owner and owner.components.leader then
+--         owner.components.leader:AddFollower(self.pig)
+--     else
+--         -- self.inst.components.leader:AddFollower(self.pig)
+--         self:Unsummon()
+--     end
+-- end
+
+-- function Devourer:SetEnabFalse(prefab, upgrade)
+--     self.upgrade_effects[prefab].enab = false
+--     if upgrade then
+--         self:Upgrade()
+--     end
+--     -- 更新后同步（主机端执行）
+--     if TheWorld.ismastersim then
+--         self:_SyncUpgradeEffects(prefab, false)
+--     end
+-- end
+
+-- ---------------------------------------召唤猪人逻辑--------------------------------------------------
+
+-- local function SavePigHat(self)
+--     if not (self and self.pig and self.pig:IsValid() and self.pig.components.inventory) then
+--         self.pig_hat = nil
+--         return
+--     end
+--     local hat = self.pig.components.inventory:GetEquippedItem(EQUIPSLOTS.HEAD)
+--     if hat then
+--         self.pig_hat = {
+--             prefab = hat.prefab,
+--             save_record = hat:GetSaveRecord()  -- 关键：保存完整数据
+--         }
+--     else
+--         self.pig_hat = nil
+--     end
+-- end
+
+-- local function GetPig(owner)
+--     devourer_utils.debug_print("GetPig followers:",owner and owner.components.leader and owner.components.leader.followers or "nil")
+--     if not (owner and owner.components.leader and owner.components.leader.followers) then return end
+--     for pig, bool in pairs(owner.components.leader.followers) do
+--         devourer_utils.debug_print("GetPig pig:",pig and pig.prefab or "nil")
+--         if pig and pig:IsValid() and pig.prefab and string.find(pig.prefab, "devourer_pig") and bool then
+--             return pig
+--         end
+--     end
+-- end
+
+-- local function LinkPig(self, pig, owner)
+--     if not (pig and pig:IsValid()) then return end
+--     pig:ProcessKill(true, self.pigKillCount)
+--     if owner then
+--         owner.components.leader:AddFollower(pig)
+--     else
+--         self.inst.components.leader:AddFollower(pig)
+--     end
+--     if self.pig_health then
+--         local percent = math.min(1, self.pig_health / pig.components.health.maxhealth)
+--         pig.components.health:SetPercent(percent)
+--     end
+--     if self.pig_hat and self.pig_hat.save_record then
+--         local hat = SpawnSaveRecord(self.pig_hat.save_record)
+--         if hat and pig.components.inventory then
+--             pig.components.inventory:Equip(hat)
+--         end
+--         pig.AnimState:Show("hat")  -- 显示头部装备
+--         self.pig_hat = nil  -- 清除头盔数据
+--     elseif pig.components.inventory and pig.components.inventory:GetEquippedItem(EQUIPSLOTS.HEAD) then
+--         pig.AnimState:Show("hat")  -- 显示头部装备
+--     end
+--     self.inst:ListenForEvent("death", self._onpigdeath, pig)
+--     self.inst:ListenForEvent("killed", self._onpigkilled, pig)
+--     self.pig = pig
+--     self.pig_last_unsummon_time = nil -- 清除上次召回时间
+-- end
+
+-- local function TrySpawnPig(inst, self, owner, pig_data)
+--     -- local pig = SpawnPrefab("devourer_pig"..math.random(4))
+--     local pig
+--     if pig_data then
+--         -- 从保存的数据中还原猪人
+--         pig = SpawnSaveRecord(pig_data)
+--         self._pigdata = nil  -- 清除保存数据
+--     end
+--     if not pig or not pig:IsValid() then
+--         -- 如果没有有效的猪人数据，则生成新的猪人
+--         -- devourer_utils.debug_print("TrySpawnPig: 无效的猪人数据，重新生成")
+--         pig = SpawnPrefab("devourer_pig"..math.random(4))
+--     end
+--     LinkPig(self, pig, owner)
+--     local pos
+--     if owner then
+--         pos = owner:GetPosition()
+--         pos.y = (owner.components.rider ~= nil and owner.components.rider:IsRiding()) and 3 or 0
+--     else
+--         pos = inst:GetPosition()
+--         pos.y = 0
+--     end
+--     pig.Transform:SetPosition(pos.x, pos.y, pos.z)
+
+--     local theta = math.random() * PI2
+--     local offset = FindWalkableOffset(pos, theta, 2.5, 16, true, true, nil, false, true)
+--                     or FindWalkableOffset(pos, theta, 2.5, 16, false, false, nil, false, true)
+--                     or Vector3(0, 0, 0)
+
+--     pos.x, pos.y, pos.z = pos.x + offset.x, 0, pos.z + offset.z
+--     pig.sg:GoToState("spawnin", { dest = pos })
+
+--     if self.spawntask then
+--         self.spawntask:Cancel()
+--         self.spawntask = nil
+--     end
+-- end
+
+-- -- 猪人取消召唤时的血量回复
+-- function Devourer:StartPigHealthRegen()
+--     if self.pig_health_regen_task or (self.pig_health and self.pig_health >= self.pig_max_health) then
+--         return
+--     end
+    
+--     devourer_utils.debug_print("StartPigHealthRegen: 开始猪人血量恢复任务")
+    
+--     self.pig_health_regen_task = self.inst:DoPeriodicTask(60, function()
+--         if not self.pig_health then return end
+        
+--         local regen_amount = self.pig_max_health * 0.05
+--         self.pig_health = math.min(self.pig_health + regen_amount, self.pig_max_health)
+        
+--         devourer_utils.debug_print(string.format(
+--             "PigHealthRegen: 猪人血量恢复 %.1f -> %.1f/%.1f",
+--             regen_amount, self.pig_health, self.pig_max_health
+--         ))
+        
+--         if self.pig_health >= self.pig_max_health then
+--             self:CancelPigHealthRegen()
+--         end
+--     end)
+-- end
+
+-- function Devourer:CancelPigHealthRegen()
+--     if self.pig_health_regen_task then
+--         self.pig_health_regen_task:Cancel()
+--         self.pig_health_regen_task = nil
+--         devourer_utils.debug_print("CancelPigHealthRegen: 取消猪人血量恢复任务")
+--     end
+-- end
+
+-- -- 猪人召唤
+-- function Devourer:Summon()
+--     print("[Devourer:Summon] 开始召唤猪人")
+--     if self.pig and self.pig:IsValid() then return end
+--     local owner = self.inst.components.inventoryitem and self.inst.components.inventoryitem.owner
+--     -- devourer_utils.debug_print("Summon self._pigdata:",self._pigdata or "nil")
+--     if not self.spawntask then
+--         self.spawntask = self.inst:DoPeriodicTask(1, function()
+--             TrySpawnPig(self.inst, self, owner, self._pigdata)
+--         end, 0)
+--     end
+--     self.control_switch.pig_summon = true
+--     self:CancelPigHealthRegen()
+-- end
+
+-- -- 猪人召回
+-- function Devourer:Unsummon()
+--     print("[Devourer:Unsummon] 开始召回猪人")
+--     local pig = self.pig
+
+--     if pig and pig:IsValid() and not IsEntityDead(pig) then
+--         -- self._pigdata = pig:GetSaveRecord() -- 保存当前猪人数据
+--         self.pig_health = pig.components.health.currenthealth
+--         self.pig_max_health = pig.components.health.maxhealth
+--         SavePigHat(self)
+--         pig._should_despawn = true
+        
+--         if self.pig_health < self.pig_max_health then
+--             self:StartPigHealthRegen()
+--         end
+--     else
+--         self.pig_health = nil
+--     end
+    
+--     self.control_switch.pig_summon = false
+--     self.pig = nil
+-- end
+
+-- -- 保存游戏时将当前人物等级保存下来
+-- function Devourer:OnSave()
+--     local data = {
+--         packlv = self.packlv,
+--         upgrade_effects = {}, -- 物品属性
+--         pigKillCount = self.pigKillCount,
+--         pig_health = self.pig and self.pig:IsValid() and not IsEntityDead(self.pig) and self.pig.components.health.currenthealth or self.pig_health,
+--         pig_max_health = self.pig and self.pig:IsValid() and not IsEntityDead(self.pig) and self.pig.components.health.maxhealth or self.pig_max_health,
+--         pigdata = self._pigdata or self.pig and self.pig:IsValid() and self.pig:GetSaveRecord() or nil,
+--         pig_hat = self.pig_hat, -- 保存猪人头盔数据，取消召唤状态保存才有这个
+--         pig_level_up_monster = self.pig_level_up_monster,
+--         control_switch = self.control_switch or {}, -- 控制开关
+--         key_bind_fun = self.key_bind_fun, -- 按键绑定
+--     }
+--     if self.upgrade_effects then
+--         for prefab, effect in pairs(self.upgrade_effects) do
+--             -- 只保存启用状态和有使用次数的条目
+--             if effect.enab and effect.max then
+--                 data.upgrade_effects[prefab] = {
+--                     enab = true,
+--                     cur = math.min(effect.cur or 0, effect.max) -- 确保不超上限
+--                 }
+--             elseif effect.enab then
+--                 -- 无使用次数限制的只保存启用标记
+--                 data.upgrade_effects[prefab] = { enab = true }
+--             end
+--         end
+--     end
+--     return data
+-- end
+
+-- -- 加载游戏时将保存的数据加载进来
+-- function Devourer:OnLoad(data)
+--     if not data then return end
+--     if data.control_switch then
+--         -- 恢复控制开关状态
+--         for key, value in pairs(data.control_switch) do
+--             if self.control_switch[key] ~= nil then
+--                 self.control_switch[key] = value
+--             end
+--         end
+--     end
+--     if data.key_bind_fun then-- 恢复按键绑定
+--         self.key_bind_fun = data.key_bind_fun
+--     end
+--     if data.upgrade_effects then
+--         for prefab, saved in pairs(data.upgrade_effects) do
+--             -- 确保效果表存在（兼容新增物品）
+--             if self.upgrade_effects[prefab] then
+--                 -- 恢复启用状态
+--                 self.upgrade_effects[prefab].enab = saved.enab or saved.enabled
+--                 -- 恢复使用次数（仅限有max的条目）
+--                 if self.upgrade_effects[prefab].max and (saved.cur or saved.current) then
+--                     self.upgrade_effects[prefab].cur = math.min(saved.cur or saved.current, self.upgrade_effects[prefab].max)
+--                 end
+--             end
+--         end
+--     end
+--     local save_x = data and data.packlv and data.packlv.x or 1
+--     local save_y = data and data.packlv and data.packlv.y or 0
+--     local check_level_up = self:CheckAllLevel(save_x)
+--     if not check_level_up then  -- 如果检查结果没更新，则直接保存save_x
+--         self.packlv.x = save_x
+--     end
+--     self.packlv.y = save_y  -- 先保存，因为后面的Upgrade需要用到
+--     self:Upgrade()          -- 计算属性加成
+--     self.inst.components.named:SetName(STRINGS.NAMES.DEVOURER_BODY_NAMES[self.packlv.x])
+--     self:SetPackLv()        -- 恢复背包格子数，这里不需要传，因为前面存了，不传默认原有的
+--     -- 加载后同步
+--     if TheWorld.ismastersim then
+--         self:_SyncUpgradeEffects()
+--     end
+--     self.pigKillCount = data.pigKillCount or self.pigKillCount or 0
+--     self.pig_health = data.pig_health or self.pig_health
+--     self.pig_max_health = data.pig_max_health or TUNING.DEVOURER_PIG.HEALTH
+--     if data.pig_level_up_monster then
+--         self.pig_level_up_monster = data.pig_level_up_monster
+--     end
+--     self.pig_hat = data.pig_hat -- 恢复猪人头盔数据
+--     if data.pigdata then
+--         self._pigdata = data.pigdata --因为游戏有可能连续调用两次save和load
+--         if self.control_switch and self.control_switch.pig_summon then
+--             self.inst:DoTaskInTime(0, function() self:ChangePigSummon() end)
+--         else
+--             self:StartPigHealthRegen()
+--         end
+--     end
+-- end
+-- return Devourer

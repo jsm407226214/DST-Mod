@@ -545,7 +545,12 @@ local function MakePigEliteFighter(variation)
                     and (inst.components.combat:HasTarget()
                         or GetTime() - inst.components.combat:GetLastAttackedTime() < 10)
                 if not is_in_combat then
-                    inst.components.health:DoDelta(inst.components.health.maxhealth * 0.1 / 12)
+                    -- 吞噬了猪屋：非战斗回血翻倍
+                    local leader = inst.components.follower and inst.components.follower.leader
+                    local pack = leader and add_utils.GetDevourerPack(leader) or nil
+                    local dev = pack and pack.components.devourer or nil
+                    local mult = (dev and dev.stats and dev.stats.pighouse_regen) and 2 or 1
+                    inst.components.health:DoDelta(inst.components.health.maxhealth * 0.1 / 12 * mult)
                 end
             end
         end)
