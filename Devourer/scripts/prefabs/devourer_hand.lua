@@ -1,6 +1,201 @@
 local devourer_configs = require('devourer_configs')
 local devourer_utils = require('devourer_utils')
+local devourer_medal_compat = require("devourer_medal_compat")
 local prefab_name = "devourer_hand"
+
+-- ============================================================
+-- 吞噬者钓竿容器（原淡水鱼竿 + 海钓竿合并）
+--   格数方案：0 格 = 只有淡水钓竿（不打开容器）
+--             1 格 = 只吞了玻璃钓竿（只能放 1 个鱼饵，供遗失塑料袋/时令鱼判定）
+--             2 格 = 吞了海钓竿（浮标 + 鱼饵，可海钓）
+-- ============================================================
+local FISH_WIDGET_OCEAN = "devourer_hand_ocean_fish"   -- 2格：浮标 + 鱼饵（原海钓竿容器）
+local FISH_WIDGET_GLASS = "devourer_hand_glass_fish"   -- 1格：只有鱼饵（对应能力勋章玻璃钓竿的容器）
+
+-- 注册两种钓竿容器界面（在 require("containers").params 上补定义）
+local function register_fish_container_widgets()
+    local params = require("containers").params
+    if params[FISH_WIDGET_OCEAN] == nil then
+        params[FISH_WIDGET_OCEAN] = {
+            widget =
+            {
+                slotpos =
+                {
+                    Vector3(0,   32 + 4,  0),
+                    Vector3(0, -(32 + 4), 0),
+                },
+                slotbg =
+                {
+                    { image = "fishing_slot_bobber.tex" },
+                    { image = "fishing_slot_lure.tex" },
+                },
+                animbank = "ui_cookpot_1x2",
+                animbuild = "ui_cookpot_1x2",
+                pos = Vector3(0, 60, 0),
+            },
+            acceptsstacks = false,
+            usespecificslotsforitems = true,
+            type = "hand_inv",
+            excludefromcrafting = true,
+            -- 只能放浮标和鱼饵
+            itemtestfn = function(container_com, item, slot)
+                return (slot == nil and (item:HasTag("oceanfishing_bobber") or item:HasTag("oceanfishing_lure")))
+                    or (slot == 1 and item:HasTag("oceanfishing_bobber"))
+                    or (slot == 2 and item:HasTag("oceanfishing_lure"))
+            end,
+        }
+    end
+    if params[FISH_WIDGET_GLASS] == nil then
+        params[FISH_WIDGET_GLASS] = {
+            widget =
+            {
+                -- 单格专用小背景（原版 1x1 箱子界面），不要再用 1x2 的 ui_cookpot_1x2，
+                -- 否则只画 1 个格子会在下面空出一大截
+                slotpos =
+                {
+                    Vector3(0, 0, 0),
+                },
+                animbank = "ui_chest_1x1",
+                animbuild = "ui_chest_1x1",
+                -- 单格时整体位置往下调（pos 同时控制背景和格子的位置）；两格海钓界面保持 (0,60,0) 不变
+                pos = Vector3(0, 35, 0),
+            },
+            -- 与能力勋章玻璃钓竿一致：不设 acceptsstacks=false，鱼饵是可堆叠物，整叠放进去
+            usespecificslotsforitems = true,
+            type = "hand_inv",
+            excludefromcrafting = true,
+            -- 玻璃钓竿：只收鱼饵
+            itemtestfn = function(container_com, item, slot)
+                return item:HasTag("oceanfishing_lure")
+            end,
+        }
+    end
+end
+
+local function container_Widget_change(theContainer, widget_name)
+    register_fish_container_widgets()
+    theContainer:WidgetSetup(widget_name or FISH_WIDGET_OCEAN)
+end
+
+-- 当前钓竿容器格数模式：0 / 1 / 2
+local function get_rod_container_mode(inst)
+    local dh = inst ~= nil and inst.components.devourerhand or nil
+    local stats = dh ~= nil and dh.stats or nil
+    if stats == nil then
+        return 0
+    end
+    if stats.oceanfishingrod then
+        return 2
+    end
+    if stats.glass_rod then
+        return 1
+    end
+    return 0
+end
+
+-- 服务端：按已吞噬的钓竿工具切换容器界面（含旧物品迁移），并同步到客户端
+local function tool_UpdateRodContainer(inst)
+    local cont = inst ~= nil and inst.components.container or nil
+    if cont == nil then
+        return -- 只在服务端有 container 组件
+    end
+    local mode = get_rod_container_mode(inst)
+    local stats = inst.components.devourerhand ~= nil and inst.components.devourerhand.stats or nil
+    local log_key = string.format("%s|%d|%s|%s|%s", tostring(inst.tool_type), mode,
+        tostring(stats ~= nil and stats.fishingrod), tostring(stats ~= nil and stats.oceanfishingrod), tostring(stats ~= nil and stats.glass_rod))
+    if inst._rod_log_key ~= log_key then
+        inst._rod_log_key = log_key
+        devourer_utils.debug_print(string.format("[DevourerRod][Server] tool_type=%s mode=%d fishingrod=%s oceanfishingrod=%s glass_rod=%s widget=%s",
+            tostring(inst.tool_type), mode,
+            tostring(stats ~= nil and stats.fishingrod), tostring(stats ~= nil and stats.oceanfishingrod), tostring(stats ~= nil and stats.glass_rod),
+            tostring(inst._devourer_fish_widget)))
+    end
+    local widget_name = (mode == 1) and FISH_WIDGET_GLASS or FISH_WIDGET_OCEAN
+    if inst._devourer_fish_widget ~= widget_name then
+        -- 界面换了，先把里面的东西取出来，换完再按新界面的规则放回去，放不进的掉地上
+        local slot_list = {}
+        for slot in pairs(cont.slots) do
+            table.insert(slot_list, slot)
+        end
+        local stored = {}
+        for _, slot in ipairs(slot_list) do
+            local item = cont:RemoveItemBySlot(slot)
+            if item ~= nil then
+                table.insert(stored, item)
+            end
+        end
+        if cont:IsOpen() then
+            cont:Close()
+        end
+        inst._devourer_fish_widget = widget_name
+        container_Widget_change(cont, widget_name)
+        devourer_utils.debug_print(string.format("[DevourerRod][Server] container widget -> %s (numslots=%d)", widget_name, cont:GetNumSlots() or -1))
+        for _, item in ipairs(stored) do
+            if item:IsValid() then
+                if not cont:GiveItem(item) then
+                    local pos = inst:GetPosition()
+                    item.Transform:SetPosition(pos:Get())
+                    if item.components.inventoryitem ~= nil then
+                        item.components.inventoryitem:OnDropped()
+                    end
+                end
+            end
+        end
+    end
+    if inst.net_fish_slots ~= nil and inst._devourer_fish_mode ~= mode then
+        inst._devourer_fish_mode = mode
+        inst.net_fish_slots:set(mode)
+        devourer_utils.debug_print(string.format("[DevourerRod][Server] net_fish_slots -> %d", mode))
+    end
+    -- 只有"钓竿形态 + 格数>0"才打开容器；其它情况收起（读档过程中不主动开关，交给装备回调处理）
+    if not inst.is_loaded then
+        if cont:IsOpen() then
+            cont:Close()
+        end
+        return
+    end
+    local eq = inst.components.equippable
+    if eq ~= nil and eq.isequipped and inst.tool_type == "fishingrod" and mode > 0 then
+        local inv = inst.components.inventoryitem
+        local owner = inv ~= nil and inv:GetGrandOwner() or nil
+        if owner ~= nil and owner:HasTag("player") then
+            if not cont:IsOpen() then
+                cont:Open(owner)
+                devourer_utils.debug_print("[DevourerRod][Server] container opened (rod form, mode=" .. mode .. ")")
+            end
+        end
+    elseif cont:IsOpen() then
+        cont:Close()
+        devourer_utils.debug_print("[DevourerRod][Server] container closed")
+    end
+end
+
+-- 客户端：按同步过来的格数模式切换 replica 容器的界面
+local function client_apply_fish_widget(inst)
+    local rep_cont = inst ~= nil and inst.replica ~= nil and inst.replica.container or nil
+    if rep_cont == nil then
+        if inst ~= nil and not inst._client_fish_warned then
+            inst._client_fish_warned = true
+            devourer_utils.debug_print("[DevourerRod][Client] client_apply_fish_widget: replica.container is nil, skip for now")
+        end
+        return
+    end
+    local mode = inst.net_fish_slots ~= nil and inst.net_fish_slots:value() or 0
+    local widget_name = (mode == 1) and FISH_WIDGET_GLASS or FISH_WIDGET_OCEAN
+    if inst._client_fish_widget ~= widget_name then
+        inst._client_fish_widget = widget_name
+        container_Widget_change(rep_cont, widget_name)
+        devourer_utils.debug_print(string.format("[DevourerRod][Client] replica container widget -> %s (mode=%s, slots=%s)",
+            widget_name, tostring(mode), tostring(rep_cont:GetNumSlots())))
+        -- 容器界面此刻如果正开着，按新界面重画一次，避免仍显示旧格数
+        local hud = ThePlayer ~= nil and ThePlayer.HUD or nil
+        local cw = hud ~= nil and hud.controls ~= nil and hud.controls.containers ~= nil and hud.controls.containers[inst] or nil
+        if cw ~= nil and cw.Open ~= nil then
+            cw:Open(inst, ThePlayer)
+            devourer_utils.debug_print("[DevourerRod][Client] reopened open container widget with new layout")
+        end
+    end
+end
 
 -- 国王魔杖的六种宝石外观：官方 king_cane_fx 通过 swap_<宝石> 符号切换
 local KING_CANE_GEMS = { "redgem", "bluegem", "purplegem", "yellowgem", "orangegem", "greengem" }
@@ -74,6 +269,10 @@ local function _onequip(inst, owner)
         owner.AnimState:OverrideSymbol("FX_fishing", "swap_fishingrod", "FX_fishing")
         owner.AnimState:Show("ARM_carry")
         owner.AnimState:Hide("ARM_normal")
+        -- 吞噬者钓竿：有容器格数（玻璃竿1格 / 海钓竿2格）时装备即打开
+        if inst.components.container ~= nil and get_rod_container_mode(inst) > 0 then
+            inst.components.container:Open(owner)
+        end
 	elseif current_prefab == "oceanfishingrod" then
 		if skin_build ~= nil then
 			owner:PushEvent("equipskinneditem", inst:GetSkinName())
@@ -160,6 +359,9 @@ local function _onunequip(inst, owner)
         owner.AnimState:Show("ARM_normal")
         owner.AnimState:ClearOverrideSymbol("fishingline")
         owner.AnimState:ClearOverrideSymbol("FX_fishing")
+        if inst.components.container ~= nil then
+            inst.components.container:Close()
+        end
 	elseif current_prefab == "oceanfishingrod" then
 		owner.AnimState:Hide("ARM_carry")
 		owner.AnimState:Show("ARM_normal")
@@ -390,6 +592,8 @@ local function devourer_onequip(inst, owner, symbol_override, headbase_hat_overr
     top_showfx_equipped(inst, owner)
 	inst._sepcial_equip(inst, owner)
     inst.components.devourerhand:EquipUpdate(inst, owner)
+    -- 能力勋章侧状态依赖"当前装备者"（owner 字段/标签），装备后重建一次
+    devourer_medal_compat.Update(inst)
 end
 
 local function _sepcial_unequip(inst, owner)
@@ -440,6 +644,8 @@ local function devourer_onunequip(inst, owner)
         top_showfx_onground(inst)
     end
     inst.components.devourerhand:UnEquipUpdate(inst, owner)
+    -- 卸下后清掉能力勋章侧挂在 owner / 手杖上的状态（月光标签、GetLossPouch 等按形态保留/清理）
+    devourer_medal_compat.Update(inst)
 end
 local function top_onstartusing(inst, doer)
 end
@@ -632,6 +838,10 @@ local function OnLoad(inst, data)
         inst.tool_use_lasttime = data.tool_use_lasttime or {} -- 这里保存特殊工具的使用最后时间
 
         inst.tool_type = data.tool_type -- 这里保存当前切换的工具的名称
+        if inst.tool_type == "oceanfishingrod" then
+            -- 旧版本的海钓竿形态已合并进吞噬者钓竿
+            inst.tool_type = "fishingrod"
+        end
         inst.tool_skins = data.tool_skins or {}
         
         -- -- 增量更新皮肤缓存数据
@@ -1531,70 +1741,26 @@ local function tool_destroystructure(staff, target)
 end
 
 local function onequiptomodel(inst, owner, from_ground)
-    if inst.tool_type == "oceanfishingrod" and inst.components.container ~= nil then
+    if inst.tool_type == "fishingrod" and inst.components.container ~= nil then
         inst.components.container:Close()
     end
 end
 
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
------ 添加和注册容器界面
-local function container_Widget_change(theContainer)
-    -----------------------------------------------------------------------------------
-    ----- 容器界面名 --- 要独特一点，避免冲突
-    local container_widget_name = "devourer_hand_ocean_fish"
-    -----------------------------------------------------------------------------------
-    ----- 检查和注册新的容器界面
-    local all_container_widgets = require("containers")
-    local params = all_container_widgets.params
-    if params[container_widget_name] == nil then
-        params[container_widget_name] = {
-            widget =
-            {
-                slotpos =
-                {
-                    Vector3(0,   32 + 4,  0),
-                    Vector3(0, -(32 + 4), 0),
-                },
-                slotbg =
-                {
-                    { image = "fishing_slot_bobber.tex" },
-                    { image = "fishing_slot_lure.tex" },
-                },
-                animbank = "ui_cookpot_1x2",
-                animbuild = "ui_cookpot_1x2",
-                pos = Vector3(0, 60, 0),
-            },
-            acceptsstacks = false,
-            usespecificslotsforitems = true,
-            type = "hand_inv",
-            excludefromcrafting = true,             
-        }
-        ------------------------------------------------------------------------------------------
-        ---- 容器能接受什么东西，这个是海钓竿，所以只能接受鱼钩和鱼饵
-            params[container_widget_name].itemtestfn =  function(container_com, item, slot)
-                return (slot == nil and (item:HasTag("oceanfishing_bobber") or item:HasTag("oceanfishing_lure")))
-                    or (slot == 1 and item:HasTag("oceanfishing_bobber"))
-                    or (slot == 2 and item:HasTag("oceanfishing_lure"))
-            end
-        ------------------------------------------------------------------------------------------
-    end
-
-    theContainer:WidgetSetup(container_widget_name)
-    ------------------------------------------------------------------------
-end
+----- 钓竿容器的界面注册 / WidgetSetup 已在文件顶部实现（见 FISH_WIDGET_OCEAN / FISH_WIDGET_GLASS）
 local function devourer_container_before_not_ismastersim_return(inst)
     ------ 添加背包container组件    --- 必须在 SetPristine 之后，
-    -- local container_WidgetSetup = "wobysmall"
     if TheWorld.ismastersim then
         inst:AddComponent("container")
         inst.components.container.openlimit = 1  ---- 限制1个人打开
         inst.components.container.canbeopened = false
         inst.components.container.stay_open_on_hide = true
-        -- inst.components.container:WidgetSetup(container_WidgetSetup)
         container_Widget_change(inst.components.container)
+        inst._devourer_fish_widget = FISH_WIDGET_OCEAN
     else
         inst.OnEntityReplicated = function(inst)-- 容器的replica组件的添加，不加这个，打开容器会报错
             container_Widget_change(inst.replica.container)
+            client_apply_fish_widget(inst)
         end
     end
 end
@@ -1688,6 +1854,8 @@ local function fn()
     -- 已解锁工具名列表（逗号分隔），客户端据此重建轮盘：未解锁不显示、多工具吸收四件套
     -- 注意：netvar 必须在 SetPristine() 之前创建，否则客户端可能收不到同步
     inst.net_spell_list = net_string(inst.GUID, "devourer_hand.spell_list", "devourer_spell_list_changed")
+    -- 钓竿容器格数模式（0=不打开 / 1=玻璃钓竿1格鱼饵 / 2=海钓竿浮标+鱼饵），客户端据此切换容器界面
+    inst.net_fish_slots = net_tinybyte(inst.GUID, "devourer_hand.fish_slots", "devourer_fish_slots_changed")
 
     -- 按 netvar 内容重建轮盘列表（双端逻辑一致）
     local function rebuild_spell_items(target, value)
@@ -1723,6 +1891,8 @@ local function fn()
 
     -- 网络变量，用于工具类型的同步
     inst.net_tool_type = net_string(inst.GUID, "devourer_hand.tool_type", "devourer_tool_type_changed")
+    -- 当前形态是否具备“能力勋章·月光玻璃锤”能力（hammer/mult_four 且已吞月光锤），客户端右键特殊破坏判定用
+    inst.net_medal_hammer_ok = net_bool(inst.GUID, "devourer_hand.medal_hammer_ok")
 
     if not TheWorld.ismastersim then
         inst:ListenForEvent("devourer_spell_list_changed", function()
@@ -1730,10 +1900,20 @@ local function fn()
         end)
         -- 首次进世界时 netvar 可能是同步过来的旧值，主动读一次（为空则保持全量兜底）
         rebuild_spell_items(inst, inst.net_spell_list:value())
+        -- 钓竿容器格数变化（0/1/2）时切换客户端 replica 容器界面
+        inst:ListenForEvent("devourer_fish_slots_changed", function()
+            client_apply_fish_widget(inst)
+        end)
+        -- 首次同步兜底：netvar 刚到时 replica.container 可能还没建好，稍后再套一次
+        inst:DoTaskInTime(0.1, function()
+            if inst:IsValid() then
+                client_apply_fish_widget(inst)
+            end
+        end)
         inst:ListenForEvent("devourer_tool_type_changed", function()
             local tool_type = inst.net_tool_type:value()
-            -- 更新客户端reticule距离
-            if tool_type == "oceanfishingrod" then
+            -- 更新客户端reticule距离（海钓已合并进吞噬者钓竿，统一用海钓的抛竿距离）
+            if tool_type == "fishingrod" then
 	            inst.components.reticule.twinstickrange = TUNING.OCEANFISHING_TACKLE.BASE.dist_max
             elseif tool_type == "yellowstaff" or tool_type == "opalstaff" or tool_type == "orangestaff" or tool_type == "trident" then
 	            inst.components.reticule.twinstickrange = 15
@@ -1789,6 +1969,17 @@ local function fn()
     inst:AddComponent("finiteuses")
     inst.components.finiteuses:SetMaxUses(TUNING.DEVOURER.HAND.USES)
     inst.components.finiteuses:SetUses(TUNING.DEVOURER.HAND.USES)
+    -- 耐久消耗减免（吞噬能力勋章月光玻璃工具累计的 use_reduce）：
+    -- 统一在 FiniteUses.Use 处折算，工具动作的 SetConsumption 和代码里直接 Use(...) 的消耗都会吃到减免
+    local raw_finiteuses_use = inst.components.finiteuses.Use
+    inst.components.finiteuses.Use = function(self, num, ...)
+        local dh = inst.components.devourerhand
+        local reduce = dh ~= nil and dh.stats ~= nil and dh.stats.use_reduce or 0
+        if reduce > 0 and type(num) == "number" and num > 0 then
+            num = num * (1 - math.min(reduce, 0.8))
+        end
+        return raw_finiteuses_use(self, num, ...)
+    end
     -- -- -- === 耐久消耗 ===
     -- inst.components.finiteuses:SetConsumption(ACTIONS.CHOP, TUNING.DEVOURER.HAND.CONSUME.CHOP) -- 砍树（斧头）
     -- inst.components.finiteuses:SetConsumption(ACTIONS.MINE, TUNING.DEVOURER.HAND.CONSUME.MINE) -- 挖矿（镐子）
@@ -1865,7 +2056,11 @@ local function fn()
 
     -- 女王火炬暗影退避：实体销毁时注销领域光源，避免残留幽灵判定
     inst:ListenForEvent("onremove", function()
-        inst.components.devourerhand:RefreshTorchAura()
+        if inst.components.devourerhand then
+            inst.components.devourerhand:RefreshTorchAura()
+        end
+        -- 手杖被销毁时清掉能力勋章侧挂在玩家身上的状态，避免残留
+        devourer_medal_compat.Clear(inst)
     end)
 
     -- 保存加载系统
@@ -1884,6 +2079,7 @@ local function fn()
 	inst.tool_wateringcan_OnFill = wateringcan_OnFill
 
     inst.tool_onfished = tool_onfished
+    inst.tool_UpdateRodContainer = tool_UpdateRodContainer -- 钓竿容器格数/界面刷新（按吞噬情况 0/1/2 格）
 
     inst.tool_OarUseModifier = OarUseModifier
 
@@ -1946,7 +2142,7 @@ local function fn()
 		if inst.components.fishingrod and inst.tool_type ~= "fishingrod" then -- 去掉钓鱼的组件
             inst:RemoveComponent("fishingrod")
 		end
-		if inst.components.oceanfishingrod and inst.tool_type ~= "oceanfishingrod" then -- 去掉海钓的组件
+		if inst.components.oceanfishingrod and inst.tool_type ~= "fishingrod" then -- 去掉海钓的组件（已合并进吞噬者钓竿）
             inst:RemoveComponent("oceanfishingrod")
 		end
         if not inst.is_create and inst.components.devourerhand then

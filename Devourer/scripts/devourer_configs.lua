@@ -1,5 +1,35 @@
 local config = {}
 
+-- 能力勋章联动模块（检测是否加载了能力勋章、提供月光工具/玻璃钓竿的联动逻辑）
+local devourer_medal_compat = require("devourer_medal_compat")
+
+-- 永不妥协(Uncompromising Mode)联动：浮木钓竿 driftwoodfishingrod 由永不妥协提供，
+-- 没装这个 mod 时不把浮木钓竿加进吞噬列表（避免列表里出现不存在的物品/报错）
+local function HasDriftwoodFishingRodMod()
+    if KnownModIndex == nil then
+        return false
+    end
+    local ok, res = pcall(function()
+        if KnownModIndex.IsModEnabled ~= nil then
+            if KnownModIndex:IsModEnabled("workshop-2039181790")
+                or KnownModIndex:IsModEnabled("workshop-3193922031") then
+                return true
+            end
+        end
+        if KnownModIndex.GetModsToLoad ~= nil then
+            for _, dir in pairs(KnownModIndex:GetModsToLoad(true)) do
+                local info = KnownModIndex.GetModInfo ~= nil and KnownModIndex:GetModInfo(dir) or nil
+                local name = info ~= nil and tostring(info.name or "") or ""
+                if name:find("Uncompromising") ~= nil then
+                    return true
+                end
+            end
+        end
+        return false
+    end)
+    return ok and res == true
+end
+
 config.percent_effects = {
     speed = true,               -- 移动速度
     waterproof = true,          -- 防水
@@ -19,6 +49,9 @@ config.percent_effects = {
     food_add = true,            -- 进食恢复
     ingredientmod = true,       -- 建造消耗减少
     fishtime = true,            -- 钓鱼时间减少
+    shovel_work = true,         -- 铲子工作效率
+    hammer_work = true,         -- 锤子工作效率
+    use_reduce = true,          -- 耐久消耗减少（能力勋章月光玻璃工具）
     lightmult = true,           -- 发光范围倍率加成
 
     damagetype_shadow = true,  -- 对暗影敌人增伤
@@ -486,8 +519,10 @@ config.hand_spellbook_effect = {
     oar = true,
     trident = true,          -- 刺耳三叉戟的炸鱼功能（炸鱼+照料20码的农田，虽然照料感觉没屁用）
     wateringcan = true,
-    fishingrod = true,
-    oceanfishingrod = true,
+    fishingrod = function(stats)
+        -- 吞噬者钓竿：吞过淡水钓竿 / 海钓竿 / 玻璃钓竿任意一种即解锁（海钓能力仍需要单独吞海钓竿）
+        return stats and (stats.fishingrod or stats.oceanfishingrod)
+    end,
     scythe = true,
     orangestaff = true,          -- 手部专用的传送魔杖的传送方法
     
@@ -883,6 +918,54 @@ config.hand_devour_items = {
 
     -- chesspiece_guardianphase3_sketch = { spdamage = 1 }, -- 天体英雄雕塑草图
 }
+
+-- 能力勋章联动：只有启用了能力勋章(workshop-1909182187)才把这四件月光玻璃工具加进吞噬列表
+-- （没加载能力勋章时吞噬列表里完全不出现；数值为按手杖体系折算的平衡版，可按需调整）
+--   月光玻璃铲/锤/网/玻璃钓竿：分别解锁/强化 铲/锤/网/钓竿 形态，
+--   并带对应勋章的专属能力：月光移植 / 月光破坏 / 月亮孢子捕获 / 玻璃钓竿（岩浆池钓鱼 + 遗失塑料袋）
+if devourer_medal_compat.HasMedalMod() then
+    config.hand_devour_items.medal_moonglass_shovel = {
+        shovel = true,
+        shovel_work = 0.5,
+        durability = 50,
+        use_reduce = 0.1,
+        moon_shovel = true,
+        mod = "medal",
+    }
+    config.hand_devour_items.medal_moonglass_hammer = {
+        hammer = true,
+        hammer_work = 0.5,
+        durability = 50,
+        use_reduce = 0.1,
+        moon_hammer = true,
+        mod = "medal",
+    }
+    config.hand_devour_items.medal_moonglass_bugnet = {
+        bugnet = true,
+        durability = 40,
+        use_reduce = 0.1,
+        moon_bugnet = true,
+        mod = "medal",
+    }
+    config.hand_devour_items.medal_fishingrod = {
+        fishingrod = true,
+        durability = 20,
+        use_reduce = 0.1,
+        straintime = 5, -- 僵持时间（咬钩后收线窗口）两端各 +5 秒：0~5 → 5~10
+        glass_rod = true,
+        mod = "medal",
+    }
+end
+
+-- 永不妥协联动：浮木钓竿（driftwoodfishingrod，淡水钓竿）
+-- 吞了给：解钓鱼竿形态 + 耐久上限 +20 + 耐久消耗 -5%（温和数值，可按需调整）
+if HasDriftwoodFishingRodMod() then
+    config.hand_devour_items.driftwoodfishingrod = {
+        fishingrod = true,
+        durability = 20,
+        use_reduce = 0.05,
+    }
+end
 
 config.head_devour_items = {
     -- "strawhat", -- 草帽
@@ -1794,6 +1877,7 @@ config.tool_skins = {
     },
     fishingrod = {
         fishingrod = true,
+        oceanfishingrod = true, -- 海钓竿外观也归到合并后的吞噬者钓竿形态下
     },
     brush = {
         brush = true,
@@ -1812,9 +1896,6 @@ config.tool_skins = {
     },
     scythe = {
         voidcloth_scythe = true,
-    },
-    oceanfishingrod = {
-        oceanfishingrod = true,
     },
     trident = {
         trident = true,
@@ -1855,8 +1936,7 @@ config.ordered_tools = {
     "scythe",       -- 镰刀
     "orangestaff",  -- 懒人魔杖
     "wateringcan",  -- 浇水壶
-    "fishingrod",   -- 淡水鱼竿
-    "oceanfishingrod", -- 海钓竿
+    "fishingrod",   -- 吞噬者钓竿（原淡水钓竿+海钓竿合并）
     "yellowstaff",  -- 唤星者魔杖
     "opalstaff",    -- 唤月者魔杖
     "greenstaff",   -- 拆解魔杖
@@ -1954,6 +2034,14 @@ config.tool_spellbook = {
             if inst.components.finiteuses then
                 inst.components.finiteuses:SetConsumption(ACTIONS.HAMMER, TUNING.DEVOURER.HAND.CONSUME.HAMMER) -- 锤击（锤子）
             end
+            -- 能力勋章·月光玻璃锤：追加月光破坏动作（月光时由 devourer_medal_compat 挂 MEDALHAMMER_tool 标签，
+            -- 右键特殊破坏 MEDALSPECIALHAMMER 由勋章的组件动作自动识别）
+            if stats.moon_hammer and ACTIONS.MEDALHAMMER ~= nil then
+                inst.components.tool:SetAction(ACTIONS.MEDALHAMMER, 1)
+                if inst.components.finiteuses then
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALHAMMER, 1)
+                end
+            end
         end,--动作
 		clearfn=function(inst, is_broken)--清除工具信息
             if not inst:HasTag("sharp") then
@@ -1964,6 +2052,9 @@ config.tool_spellbook = {
             end
             if inst.components.finiteuses then
                 inst.components.finiteuses:SetConsumption(ACTIONS.HAMMER, nil) -- 锤子
+                if ACTIONS.MEDALHAMMER ~= nil then
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALHAMMER, nil)
+                end
             end
         end,
 	},
@@ -1983,10 +2074,25 @@ config.tool_spellbook = {
             if inst.components.finiteuses then
                 inst.components.finiteuses:SetConsumption(ACTIONS.DIG, TUNING.DEVOURER.HAND.CONSUME.DIG) -- 挖掘（铲子）
             end
+            -- 能力勋章·月光玻璃铲：追加月光移植 / 普通移植动作（月光时由 devourer_medal_compat 挂 MEDALTRANSPLANT_tool 等）
+            if stats.moon_shovel and ACTIONS.MEDALTRANSPLANT ~= nil and ACTIONS.MEDALNORMALTRANSPLANT ~= nil then
+                inst.components.tool:SetAction(ACTIONS.MEDALTRANSPLANT, 1)
+                inst.components.tool:SetAction(ACTIONS.MEDALNORMALTRANSPLANT, 1)
+                if inst.components.finiteuses then
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALTRANSPLANT, 1)
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALNORMALTRANSPLANT, 1)
+                end
+            end
         end,--动作
 		clearfn=function(inst, is_broken)--清除工具信息
             if inst.components.finiteuses then
                 inst.components.finiteuses:SetConsumption(ACTIONS.DIG, nil)
+                if ACTIONS.MEDALTRANSPLANT ~= nil then
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALTRANSPLANT, nil)
+                end
+                if ACTIONS.MEDALNORMALTRANSPLANT ~= nil then
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALNORMALTRANSPLANT, nil)
+                end
             end
         end,
 	},
@@ -2012,9 +2118,46 @@ config.tool_spellbook = {
                 inst.components.finiteuses:SetConsumption(ACTIONS.DIG, TUNING.DEVOURER.HAND.CONSUME.DIG) -- 挖掘（铲子）
                 inst.components.finiteuses:SetConsumption(ACTIONS.HAMMER, TUNING.DEVOURER.HAND.CONSUME.HAMMER) -- 锤击（锤子）
             end
+            -- 四合一也带 "hammer" 标签：敲鼹鼠/龙虾等 whackable 目标时，原版按"手持物有 hammer 标签"放行（见 componentactions 的 weapon 判定）
+            if not inst:HasTag("hammer") then
+                inst:AddTag("hammer")
+            end
+            -- 能力勋章·月光玻璃铲/锤：四合一同时承担铲和锤（解锁四合一后单独的铲/锤形态会被隐藏）
+            if stats.moon_shovel and ACTIONS.MEDALTRANSPLANT ~= nil and ACTIONS.MEDALNORMALTRANSPLANT ~= nil then
+                inst.components.tool:SetAction(ACTIONS.MEDALTRANSPLANT, 1)
+                inst.components.tool:SetAction(ACTIONS.MEDALNORMALTRANSPLANT, 1)
+                if inst.components.finiteuses then
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALTRANSPLANT, 1)
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALNORMALTRANSPLANT, 1)
+                end
+            end
+            if stats.moon_hammer and ACTIONS.MEDALHAMMER ~= nil then
+                inst.components.tool:SetAction(ACTIONS.MEDALHAMMER, 1)
+                if inst.components.finiteuses then
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALHAMMER, 1)
+                end
+            end
         end,--动作
-		-- clearfn=function(inst, is_broken)--清除工具信息
-        -- end,
+		clearfn=function(inst, is_broken)--清除工具信息
+            if inst:HasTag("hammer") then
+                inst:RemoveTag("hammer")
+            end
+            if inst.components.finiteuses then
+                inst.components.finiteuses:SetConsumption(ACTIONS.CHOP, nil)
+                inst.components.finiteuses:SetConsumption(ACTIONS.MINE, nil)
+                inst.components.finiteuses:SetConsumption(ACTIONS.DIG, nil)
+                inst.components.finiteuses:SetConsumption(ACTIONS.HAMMER, nil)
+                if ACTIONS.MEDALTRANSPLANT ~= nil then
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALTRANSPLANT, nil)
+                end
+                if ACTIONS.MEDALNORMALTRANSPLANT ~= nil then
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALNORMALTRANSPLANT, nil)
+                end
+                if ACTIONS.MEDALHAMMER ~= nil then
+                    inst.components.finiteuses:SetConsumption(ACTIONS.MEDALHAMMER, nil)
+                end
+            end
+        end,
         checkfn=function(inst, devourerhand) -- 多用斧稿+同时解锁斧头、镐子、铲子、锤子
             local stats = devourerhand and devourerhand.stats or {}
             local check = stats and stats.mult_four and stats.axe and stats.shovel and stats.pickaxe and stats.hammer
@@ -2335,7 +2478,7 @@ config.tool_spellbook = {
             end
 		end,
 	},
-	{--淡水鱼竿
+	{--吞噬者钓竿（原淡水鱼竿 + 海钓竿合并；吞任意一种即解锁，能力按已吞噬的工具分别启用）
         name = "fishingrod",
 		str=STRINGS.DEVOURER_HAND_TOOL.FISHINGROD,
 		image="fishingrod",
@@ -2345,83 +2488,115 @@ config.tool_spellbook = {
 		swap="fishingrod",
         atlas = "images/devourer_hand_spell.xml",
 		normal="fishingrod.tex",
+		checkfn = function(inst, devourerhand)
+            local stats = devourerhand and devourerhand.stats or {}
+            if not (stats.fishingrod or stats.oceanfishingrod) then
+                return false, STRINGS.DEVOURER_HAND_TOOL.SWITCH.fishingrod_disabled
+            end
+            return true
+        end,
 		actionfn = function(inst, devourerhand)
             local stats = devourerhand and devourerhand.stats or {}
-            if not inst.components.fishingrod then
-                inst:AddComponent("fishingrod")
-                inst:ListenForEvent("fishingcollect", inst.tool_onfished) -- 钓鱼耐久消耗
-            end
-            if not inst:HasTag("devourer_fishingrod") then
-                inst:AddTag("devourer_fishingrod")
-            end
+            local has_freshwater = stats.fishingrod and true or false   -- 淡水钓竿/玻璃钓竿（都可淡水钓）
+            local has_glass = stats.glass_rod and true or false         -- 能力勋章·玻璃钓竿
+            local has_ocean = stats.oceanfishingrod and true or false   -- 海钓竿
+
             if not inst:HasTag("allow_action_on_impassable") then
 	            inst:AddTag("allow_action_on_impassable")
             end
-            inst.components.finiteuses.onfinished = nil
-            local minWaitTime = math.max(1, 4 * (1-(stats.fishtime or 0)))
-            local maxWaitTime = math.max(1, 40 * (1-(stats.fishtime or 0)))
-            local minStrainTime = 0
-            local maxStrainTime = math.max(1, 5 * (1-(stats.fishtime or 0)))
-            inst.components.fishingrod:SetWaitTimes(minWaitTime, maxWaitTime)
-            inst.components.fishingrod:SetStrainTimes(minStrainTime, maxStrainTime)
+
+            -- 淡水钓（池塘）
+            if has_freshwater or has_glass then
+                if not inst.components.fishingrod then
+                    inst:AddComponent("fishingrod")
+                end
+                if not inst:HasTag("devourer_fishingrod") then
+                    inst:AddTag("devourer_fishingrod")
+                end
+                inst:RemoveEventCallback("fishingcollect", inst.tool_onfished)
+                inst:ListenForEvent("fishingcollect", inst.tool_onfished) -- 钓鱼耐久消耗
+                inst.components.finiteuses.onfinished = nil
+                -- 玻璃钓竿：等待时间基数用勋章原值(2~38)，否则原版(4~40)；两者都吃 fishtime 减免
+                local base_min = 4
+                local base_max = 40
+                if has_glass then
+                    base_min = (TUNING_MEDAL ~= nil and TUNING_MEDAL.MEDAL_FISHINGROD ~= nil and TUNING_MEDAL.MEDAL_FISHINGROD.WAIT_TIME_MIN) or 2
+                    base_max = (TUNING_MEDAL ~= nil and TUNING_MEDAL.MEDAL_FISHINGROD ~= nil and TUNING_MEDAL.MEDAL_FISHINGROD.WAIT_TIME_MAX) or 38
+                end
+                local minWaitTime = math.max(1, base_min * (1-(stats.fishtime or 0)))
+                local maxWaitTime = math.max(1, base_max * (1-(stats.fishtime or 0)))
+                -- 僵持时间（咬钩后收线窗口）：基础 0~5，再叠 stats.straintime（秒，两端同加）；来源物品可各自提供
+                local strain_add = stats.straintime or 0
+                local minStrainTime = 0 + strain_add
+                local maxStrainTime = math.max(1, 5 * (1-(stats.fishtime or 0))) + strain_add
+                inst.components.fishingrod:SetWaitTimes(minWaitTime, maxWaitTime)
+                inst.components.fishingrod:SetStrainTimes(minStrainTime, maxStrainTime)
+            elseif inst.components.fishingrod then
+                -- 只吞了海钓竿：不需要淡水钓组件
+                inst:RemoveComponent("fishingrod")
+                inst:RemoveEventCallback("fishingcollect", inst.tool_onfished)
+            end
+
+            -- 海钓（抛竿）
+            if has_ocean then
+                if not inst:HasTag("accepts_oceanfishingtackle") then
+                    inst:AddTag("accepts_oceanfishingtackle")
+                end
+                if not inst:HasTag("devourer_ocean_fishing") then
+                    inst:AddTag("devourer_ocean_fishing")
+                end
+                inst.components.reticule.twinstickrange = TUNING.OCEANFISHING_TACKLE.BASE.dist_max
+                if not inst.components.oceanfishingrod then
+                    inst:AddComponent("oceanfishingrod")
+                end
+                inst.components.oceanfishingrod:SetDefaults("oceanfishingbobber_none_projectile", TUNING.OCEANFISHING_TACKLE.BASE, TUNING.OCEANFISHING_LURE.HOOK, {build = "oceanfishing_hook", symbol = "hook"})
+                inst.components.oceanfishingrod.oncastfn = inst.tool_ocean_OnStartedFishing
+                inst.components.oceanfishingrod.ondonefishing = inst.tool_ocean_OnDoneFishing
+                inst.components.oceanfishingrod.onnewtargetfn = inst.tool_ocean_OnHookedSomething
+                inst.components.oceanfishingrod.gettackledatafn = inst.tool_ocean_GetTackle
+
+                inst:RemoveEventCallback("itemget", inst.tool_ocean_OnTackleChanged)
+                inst:RemoveEventCallback("itemlose", inst.tool_ocean_OnTackleChanged)
+                inst:RemoveEventCallback("fishcaught", inst.tool_ocean_fishcaught)
+                inst:ListenForEvent("itemget", inst.tool_ocean_OnTackleChanged)
+                inst:ListenForEvent("itemlose", inst.tool_ocean_OnTackleChanged)
+                inst:ListenForEvent("fishcaught", inst.tool_ocean_fishcaught)
+            else
+                -- 没吞海钓竿：移除海钓组件与标签（初始化时默认挂上的那个也清掉）
+                inst:RemoveEventCallback("itemget", inst.tool_ocean_OnTackleChanged)
+                inst:RemoveEventCallback("itemlose", inst.tool_ocean_OnTackleChanged)
+                inst:RemoveEventCallback("fishcaught", inst.tool_ocean_fishcaught)
+                if inst.components.oceanfishingrod then
+                    inst:RemoveComponent("oceanfishingrod")
+                end
+                if inst:HasTag("accepts_oceanfishingtackle") then
+	                inst:RemoveTag("accepts_oceanfishingtackle")
+                end
+                if inst:HasTag("devourer_ocean_fishing") then
+	                inst:RemoveTag("devourer_ocean_fishing")
+                end
+            end
+
+            -- 容器格数与开关：0(只有淡水竿) / 1(只吞玻璃竿，1格鱼饵) / 2(吞了海钓竿，浮标+鱼饵)
+            if inst.tool_UpdateRodContainer ~= nil then
+                inst:tool_UpdateRodContainer()
+            end
 		end,
 		clearfn=function(inst, is_broken)--清除工具信息
+            inst:RemoveEventCallback("fishingcollect", inst.tool_onfished)
+            inst:RemoveEventCallback("itemget", inst.tool_ocean_OnTackleChanged) -- 移除监听
+            inst:RemoveEventCallback("itemlose", inst.tool_ocean_OnTackleChanged) -- 移除监听
+            inst:RemoveEventCallback("fishcaught", inst.tool_ocean_fishcaught)
+            if inst.components.oceanfishingrod then
+                -- 不能停止，避免Insight或者自动海钓等辅助mod报错
+                -- if inst.components.oceanfishingrod.target ~= nil then
+                --     inst.components.oceanfishingrod:StopFishing("linetooloose")
+                -- end
+                inst:RemoveComponent("oceanfishingrod")
+            end
             if inst.components.fishingrod then
                 inst:RemoveComponent("fishingrod")
-                inst:RemoveEventCallback("fishingcollect", inst.tool_onfished) -- 移除耐久监听
             end
-            if inst:HasTag("devourer_fishingrod") then
-                inst:RemoveTag("devourer_fishingrod")
-            end
-            if inst:HasTag("allow_action_on_impassable") then
-	            inst:RemoveTag("allow_action_on_impassable")
-            end
-		end,
-		change_checkfn = function(inst)-- 切换成其他工具时的检查函数
-            if inst.components.fishingrod and inst.components.fishingrod.fisherman ~= nil then
-                return false, STRINGS.DEVOURER_HAND_TOOL.SWITCH.fishingrod_use
-            end
-            return true
-		end,
-	},
-	{--海钓竿
-        name = "oceanfishingrod",
-		str=STRINGS.DEVOURER_HAND_TOOL.OCEANFISHINGROD,
-		image="oceanfishingrod",
-		bank="fishingrod_ocean",
-		build="fishingrod_ocean",
-		anim="idle",
-		swap="swap_fishingrod_ocean",
-        atlas = "images/devourer_hand_spell.xml",
-		normal="oceanfishingrod.tex",
-		actionfn = function(inst, devourerhand)
-            if not inst:HasTag("allow_action_on_impassable") then
-                inst:AddTag("allow_action_on_impassable")
-            end
-            if not inst:HasTag("accepts_oceanfishingtackle") then
-                inst:AddTag("accepts_oceanfishingtackle")
-            end
-            if not inst:HasTag("devourer_ocean_fishing") then
-                inst:AddTag("devourer_ocean_fishing")
-            end
-            inst.components.reticule.twinstickrange = TUNING.OCEANFISHING_TACKLE.BASE.dist_max
-            if not inst.components.oceanfishingrod then
-                inst:AddComponent("oceanfishingrod")
-            end
-            inst.components.oceanfishingrod:SetDefaults("oceanfishingbobber_none_projectile", TUNING.OCEANFISHING_TACKLE.BASE, TUNING.OCEANFISHING_LURE.HOOK, {build = "oceanfishing_hook", symbol = "hook"})
-            inst.components.oceanfishingrod.oncastfn = inst.tool_ocean_OnStartedFishing
-            inst.components.oceanfishingrod.ondonefishing = inst.tool_ocean_OnDoneFishing
-            inst.components.oceanfishingrod.onnewtargetfn = inst.tool_ocean_OnHookedSomething
-            inst.components.oceanfishingrod.gettackledatafn = inst.tool_ocean_GetTackle
-            
-            inst:ListenForEvent("itemget", inst.tool_ocean_OnTackleChanged)
-            inst:ListenForEvent("itemlose", inst.tool_ocean_OnTackleChanged)
-            inst:ListenForEvent("fishcaught", inst.tool_ocean_fishcaught)
-            -- if not inst.components.container then
-            --     inst:AddComponent("container")
-            -- end
-		end,
-		clearfn=function(inst)--清除工具信息
             if inst:HasTag("allow_action_on_impassable") then
                 inst:RemoveTag("allow_action_on_impassable")
             end
@@ -2431,29 +2606,25 @@ config.tool_spellbook = {
             if inst:HasTag("devourer_ocean_fishing") then
 	            inst:RemoveTag("devourer_ocean_fishing")
             end
-            if inst.components.oceanfishingrod then
-                -- 不能停止，避免Insight或者自动海钓等辅助mod报错
-                -- if inst.components.oceanfishingrod.target ~= nil then
-                --     inst.components.oceanfishingrod:StopFishing("linetooloose")
-                -- end
-                inst:RemoveComponent("oceanfishingrod")
+            if inst:HasTag("devourer_fishingrod") then
+                inst:RemoveTag("devourer_fishingrod")
             end
-            inst:RemoveEventCallback("itemget", inst.tool_ocean_OnTackleChanged) -- 移除监听
-            inst:RemoveEventCallback("itemlose", inst.tool_ocean_OnTackleChanged) -- 移除监听
-            inst:RemoveEventCallback("fishcaught", inst.tool_ocean_fishcaught)
             if inst.components.container ~= nil then --切换成其他工具，需要关闭
                 inst.components.container:Close()
             end
-            -- if inst.components.container then
-            --     inst:RemoveComponent("container")
-            -- end
 		end,
 		change_checkfn = function(inst)-- 切换成其他工具时的检查函数
-            local fishing_component = inst.components.oceanfishingrod
-            local is_line_cast = fishing_component and fishing_component.target ~= nil 
-                and fishing_component.target:IsValid()
-                and (fishing_component.target:HasTag("projectile")  -- 浮标
-                    or fishing_component.target.components.oceanfishable ~= nil)  -- 上钩的鱼
+            -- 淡水垂钓中不允许切换
+            local fishing_component = inst.components.fishingrod
+            if fishing_component ~= nil and fishing_component.fisherman ~= nil then
+                return false, STRINGS.DEVOURER_HAND_TOOL.SWITCH.fishingrod_use
+            end
+            -- 海钓抛竿/上钩中不允许切换
+            local ocean_component = inst.components.oceanfishingrod
+            local is_line_cast = ocean_component and ocean_component.target ~= nil 
+                and ocean_component.target:IsValid()
+                and (ocean_component.target:HasTag("projectile")  -- 浮标
+                    or ocean_component.target.components.oceanfishable ~= nil)  -- 上钩的鱼
             if is_line_cast then
                 return false, STRINGS.DEVOURER_HAND_TOOL.SWITCH.oceanfishingrod_use
             end

@@ -174,6 +174,9 @@ STRINGS.DP_DEVOURER_HAND = {
         warm = "Insulation mode activated",
         cool = "Cooling mode activated",
     },
+    Charge = {
+        disabled = "Charge ability not unlocked yet (devour a Jousting Lance to unlock)",
+    },
     ExtraDamage = {
         disabled = "Extra damage not unlocked yet",
         open = "Extra damage/attack multiplier/spectral attack activated",
@@ -360,6 +363,16 @@ STRINGS.DP_DEVOURER_HAND = {
 
         durability = "Durability +%d",
         fishtime = "Fishing time -%d%%",
+        straintime = "Strain time +%gs",
+
+        -- Functional Medal compat
+        shovel_work = "Shovel efficiency +%g%%",
+        hammer_work = "Hammer efficiency +%g%%",
+        use_reduce = "Durability cost -%g%%",
+        moon_shovel = "Moonlight transplant (Functional Medal)",
+        moon_hammer = "Moonlight smash (Functional Medal)",
+        moon_bugnet = "Moon spore catching (Functional Medal)",
+        glass_rod = "Glass fishing rod (Functional Medal)",
 
         freeze = "Freeze on attack +%d",
 
@@ -382,7 +395,7 @@ STRINGS.DEVOURER_HAND_TOOL = {
     SCYTHE = "Scythe",
     BRUSH = "Brush",
     WATERINGCAN = "Watering can",
-    FISHINGROD = "Freshwater Fishing Rod",
+    FISHINGROD = "Devourer's Fishing Rod",
     OCEANFISHINGROD = "Sea Fishing Rod",
     ORANGESTAFF = "The Lazy Explorer",
     GREEFSTAFF = "Deconstruction Staff",
@@ -396,6 +409,7 @@ STRINGS.DEVOURER_HAND_TOOL = {
         disabled = "Not unlocked, cannot switch",
         oceanfishingrod_use = "Currently fishing, cannot switch",
         fishingrod_use = "Currently fishing, cannot switch",
+        fishingrod_disabled = "Devourer's Fishing Rod is not unlocked (need Freshwater Rod / Sea Rod / Glass Rod), cannot switch",
         mult_four_disabled = "Not unlocked Axe/Pickaxe/Hammer/Shovel and MultTool, cannot switch",
     },
 }

@@ -2,6 +2,7 @@ local containers = require("containers")
 -- local devourer_body_upgrade = TUNING.DEVOURER_BODY_UPGRADE
 local devourer_configs = require('devourer_configs')
 local devourer_utils = require('devourer_utils')
+local devourer_medal_compat = require("devourer_medal_compat")
 local hand_torch_aura = require("components/devourerhand_torch_aura")
 local treadwater_hungerrate = 12
 local voidwalk_hungerrate = 12
@@ -196,6 +197,8 @@ end, nil, {})
 -- 初始化方法
 function DevourerHand:OnInit()
     self.stats = { }
+    -- 兼容模组探测缓存（后续 Upgrade_HANDS 里会读 self.mod.medal；之前从未初始化，吃到红晶甲/蓝晶甲等给 chaos_defense 的物品会报 nil 错误）
+    self.mod = { medal = devourer_medal_compat.HasMedalMod() }
     self.upgrade_effects = devourer_utils.deepcopy(devourer_configs.hand_devour_items)
     self.spellbook_effects = devourer_utils.deepcopy(devourer_configs.hand_spellbook_effect)
     self.share_skins = devourer_configs.shared_hand_prefabs or {}
@@ -1116,6 +1119,8 @@ function DevourerHand:ClearTool(is_broken, name)
 		end
 	end
     cane_unequipped(inst)
+    -- 工具形态被清掉后刷新能力勋章侧状态（月光标签 / owner 字段 / GetLossPouch 等）
+    devourer_medal_compat.Update(inst)
 end
 function DevourerHand:ChangeNewTool()
     local inst = self.inst
@@ -1175,9 +1180,11 @@ function DevourerHand:SetToolAction()
     local inst = self.inst
     local tool_info = devourer_utils.GetToolDataByName(devourer_configs.tool_spellbook, inst.tool_type)
     -- 设置动作
-    if tool_info.actionfn and not inst:HasTag("broken") then
+    if tool_info and tool_info.actionfn and not inst:HasTag("broken") then
         tool_info.actionfn(inst, self)
     end
+    -- 形态动作重设后同步能力勋章侧状态（耐久修好后恢复月光标签 / 玻璃钓竿能力等）
+    devourer_medal_compat.Update(inst)
 end
 -- 手部装备的功能切换
 function DevourerHand:SwitchTool(name)
@@ -1197,6 +1204,8 @@ function DevourerHand:SwitchTool(name)
     -- 2.新增功能并且更新样式
     self:SetToolAction()
     self:ChangeNewTool()
+    -- 3.能力勋章侧状态（月光工具标签、玻璃钓竿 GetLossPouch 等）按新形态重建
+    devourer_medal_compat.Update(self.inst)
 end
 
 -- 手部装备的吞噬特殊方法
@@ -1533,6 +1542,8 @@ function DevourerHand:Upgrade()
         attack_speed = 0,
 
         fishtime = 0,           -- 钓鱼时间减少
+        straintime = 0,         -- 僵持时间增加（秒，咬钩后收线窗口两端同加）
+        use_reduce = 0,         -- 耐久消耗减少（百分比，0~0.8，能力勋章月光玻璃工具）
 
 
 
@@ -1540,6 +1551,10 @@ function DevourerHand:Upgrade()
         chaos_damage = 0,            -- 混沌伤害开关
         chaos_defense = 0,           -- 混沌防御开关
         chaos_bonus = 0,            -- 混沌伤害/防御倍率
+        moon_shovel = false,        -- 月光玻璃铲：铲形态解锁 月光移植 / 普通移植
+        moon_hammer = false,        -- 月光玻璃锤：锤形态解锁 月光破坏
+        moon_bugnet = false,        -- 月光玻璃网：网形态解锁 月亮孢子捕获
+        glass_rod = false,          -- 玻璃钓竿：淡水钓竿形态 岩浆池钓鱼 + 遗失塑料袋
     }
     devourer_utils.debug_print("[背包升级] 已初始化属性统计表")
 
@@ -1674,6 +1689,11 @@ function DevourerHand:Upgrade()
 
     self.stats = stats
     self:Upgrade_HANDS(inst, owner)
+    -- 钓竿容器格数（0/1/2格，按 淡水竿/玻璃竿/海钓竿 的吞噬情况切换）
+    if inst.tool_UpdateRodContainer ~= nil then
+        inst:tool_UpdateRodContainer()
+    end
+    devourer_medal_compat.Update(inst)
 
     -- 属性重算后同步光源半径；读档/换绑时轮询表可能还没起来，这里补一次
     if (stats.light or 0) <= 0 then

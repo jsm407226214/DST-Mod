@@ -1373,7 +1373,7 @@ function DevourerPackControlPanel:WrapLineItems(items, font_size, max_width)
 end
 
 -- 通用单列文本滚动列表(左栏效果、弹窗效果共用)
-function DevourerPackControlPanel:MakeTextScroller(parent, width, height, line_h, font_size, x, y)
+function DevourerPackControlPanel:MakeTextScroller(parent, width, height, line_h, font_size, x, y, scroll_per_click)
     local visible_rows = math.max(1, math.floor(height / line_h))
     -- 滚动条在裁剪区外侧，文字实际可用宽度只需留少量内边距
     local text_width = width - 8
@@ -1412,6 +1412,7 @@ function DevourerPackControlPanel:MakeTextScroller(parent, width, height, line_h
         apply_fn = ApplyItem,
         scrollbar_offset = 2,
         scrollbar_height_offset = 0,
+        scroll_per_click = scroll_per_click or 1,
         force_peek = true,
     })
     scroller:SetPosition(x, y)
@@ -2061,6 +2062,8 @@ function DevourerPackControlPanel:BuildDevourGrid(parent)
         end
 
         cell.click:SetOnClick(function()
+            -- 弹窗打开期间格子点击一律忽略(弹窗是模态的，避免点击滚动条/空白漏到背后格子切物品)
+            if self.devour_popup_layer ~= nil then return end
             self:ShowDevourItemPopup(data)
         end)
     end
@@ -2091,15 +2094,21 @@ end
 
 -- 弹窗打开时接管滚轮：面板挂在 HUD 上，控件事件传不到这里(会掉到相机缩放)，
 -- 所以直接挂输入处理器滚动效果列表。相机缩放另有 playercontroller 的补丁挡着。
+function DevourerPackControlPanel:ScrollPopupEffects(dir)
+    local sc = self._popup_effects_scroller
+    if sc ~= nil and sc.parent ~= nil and sc.scroll_bar ~= nil and sc.scroll_bar:IsVisible() then
+        sc:Scroll(dir * (sc.scroll_per_click or 1))
+        return true
+    end
+    return false
+end
+
 function DevourerPackControlPanel:AttachPopupWheelHandlers()
     if self._popup_wheel ~= nil then return end
     local function step(dir)
         return function(down)
             if not down then return end
-            local sc = self._popup_effects_scroller
-            if sc ~= nil and sc.parent ~= nil and sc.scroll_bar ~= nil and sc.scroll_bar:IsVisible() then
-                sc:Scroll(dir * (sc.scroll_per_click or 1))
-            end
+            self:ScrollPopupEffects(dir)
         end
     end
     self._popup_wheel = {
@@ -2122,16 +2131,26 @@ function DevourerPackControlPanel:ShowDevourItemPopup(item)
     local layer = self.buttons_container:AddChild(Widget("devour_popup_layer"))
     self.devour_popup_layer = layer
 
-    -- 不再用"全屏透明按钮点击关闭"：它和弹窗内的滚动条/箭头是兄弟节点，
-    -- Widget:OnMouseButton 按 pairs 顺序转发，会先抢走弹窗内部的点击
-    -- (表现为点哪都关闭、滚动箭头失效)。现在只保留右上角 X 关闭。
+    -- 弹窗打开时先用一层全屏遮罩(仅覆盖面板区域)吃掉弹窗外的点击与悬停，
+    -- 避免穿透到背后的物品格子(之前点滚动条会切到别的物品弹窗、滚轮也滚不动，就是背后格子抢走了焦点)。
+    -- 遮罩在弹窗下层，点击它本身什么也不做，关闭仍只走右上角 X。
+    local backdrop = layer:AddChild(ImageButton("images/ui.xml", "blank.tex"))
+    backdrop.scale_on_focus = false
+    backdrop.move_on_click = false
+    backdrop.stopclicksound = true
+    backdrop:ForceImageSize(self.w, self.h)
+    backdrop:SetPosition(0, 0)
+    backdrop:SetOnClick(function() end)
+
+    -- 弹窗本体不要把 SetClickable 设成 false：那样整个子树都收不到悬停焦点/点击，
+    -- 滚动条、箭头、滚轮全部失效，事件全漏到下面的格子。
     local popup = layer:AddChild(Widget("devour_item_popup"))
-    popup:SetClickable(false)
 
     -- 弹窗内部透明按钮：点击空白处不会穿透到遮罩
     local blocker = popup:AddChild(ImageButton("images/ui.xml", "blank.tex"))
     blocker.scale_on_focus = false
     blocker.move_on_click = false
+    blocker.stopclicksound = true
     blocker:ForceImageSize(440, 340)
     blocker:SetOnClick(function() end)
 
@@ -2209,10 +2228,22 @@ function DevourerPackControlPanel:ShowDevourItemPopup(item)
     if #lines == 0 then
         lines[1] = { text = T("NO_EXTRA_EFFECTS"), colour = { 0.78, 0.73, 0.65, 1 } }
     end
-    -- 不再显示“效果”标题，效果列表顶到分割线下方
-    self._popup_effects_scroller = self:MakeTextScroller(popup, 400, 126, 20, 16, 0, -72)
+    -- 不再显示“效果”标题，效果列表顶到分割线下方；滚轮一次滚 2 行
+    self._popup_effects_scroller = self:MakeTextScroller(popup, 400, 126, 20, 16, 0, -72, 2)
     lines = self:WrapLineItems(lines, 16, self._popup_effects_scroller.text_width)
     self._popup_effects_scroller:SetItemsData(lines)
+
+    -- 鼠标在弹窗/遮罩范围内时滚轮也滚动效果列表(悬停在行文本上时由滚动列表自己处理)
+    local base_oncontrol = popup.OnControl
+    popup.OnControl = function(w, control, down)
+        if base_oncontrol ~= nil and base_oncontrol(w, control, down) then return true end
+        if down and control == CONTROL_SCROLLBACK then
+            return self:ScrollPopupEffects(-1)
+        elseif down and control == CONTROL_SCROLLFWD then
+            return self:ScrollPopupEffects(1)
+        end
+    end
+
     self:AttachPopupWheelHandlers()
 
     NoClick(title)

@@ -692,6 +692,7 @@ STRINGS.DP_DevourerPack = {
         badluck = "霉运值+%s",
         dp_spore_immunity = "孢子腐烂免疫",
         bwb_fungus_immune = "毒蕈免疫(深埋之下)",
+        devilplant_immune = "恶魔植物免疫(为爽而虐)",
         devourer_pack_willow_ember = "余烬背包", 
 
         
@@ -796,7 +797,7 @@ STRINGS.DP_DevourerPack.AOE_ATTACK = {
 }
 STRINGS.NAMES.DEVOURER_TURRET_ITEM = "吞噬者炮塔"
 STRINGS.NAMES.DEVOURER_TURRET = "吞噬者炮塔"
-STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET_ITEM = "被吞噬者驯服的眼球炮塔，黑得像深渊。\n部署成固定炮塔，锤子敲 5 下拆回；拆下战损 1 天，被打爆战损 3 天。所有范围共用同一个领域半径，地上有边界圈。\n喂独眼巨鹿眼球(+20)/龙鳞(+10)/熊皮(+10)/麋鹿鹅羽毛与邪天翁羽毛(+2)升火力，喂守护者之角/铥矿升装甲(每级 +800 生命与 15% 减伤，封顶 75%)，喂纯粹辉煌/亮茄外壳/火花柜加位面攻击，喂恐惧燃料/绝望石/暗影心房加位面防御。\n喂避雷针/避雷导线中和领域内的落雷并回血，喂石支柱或绝望石支柱(二选一)让领域内不被碎石砸，喂暗影伞挡酸雨。\n喂雪球机/水球缩短灭火冷却，喂浇水壶/独奏乐器/肥料提升自动农活，喂治疗药膏/绷带/蚊子血囊(每个每秒回血+0.1)、重生护符(+0.2)让领域给玩家回血，喂懒人护符/魔光护符(每秒回精神+0.05)、启迪之冠(+0.1)让领域给玩家回精神，喂冰眼结晶器/龙鳞火炉让领域比周围冷/暖10度(冰眼额外让植物不自燃，火炉额外防结冰，两者都有=冷暖抵消)。喂食人花种子让领域内不生成食人花与眼球草。"
+STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET_ITEM = "被吞噬者驯服的眼球炮塔，黑得像深渊。\n部署成固定炮塔，锤子敲 5 下拆回；\n拆下战损 1 天，被打爆战损 3 天。"
 STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET = "它的眼睛一直盯着黑暗里的东西。"
 STRINGS.DP_DevourerPack.TURRET_LIMIT = "这个背包已经有一台炮塔了"
 STRINGS.DP_DevourerPack.TURRET_NEED_RESTART = "炮塔还没注册进游戏，请完全重启游戏后再试"

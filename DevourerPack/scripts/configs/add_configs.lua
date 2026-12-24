@@ -330,6 +330,7 @@ config.level_up = {
             fixed_bloodsucking = true,          -- 固定吸血(2级生效)
             sanitysucking = true,               -- 精神吸取(2级生效)
             wintersfeast_scare = true,          -- 叮当盔甲：受击恐慌周围普通生物(2级生效)
+            devilplant_immune = true,           -- 恶魔植物免疫(为爽而虐联动：不被恶魔植物诱捕，恶魔果实无负面，2级生效)
         }
     },
     lv3 = {
@@ -696,8 +697,8 @@ config.upgrade_effects = {
     lavae_egg = { freeze_res = 1 }, -- 岩浆虫卵/Lavae Egg
     -- lavae_egg_cracked = { freeze_res = 1 }, -- 正在孵化的岩浆虫卵/Lavae Egg
     malbatross_feathered_weave = { treadwater = 1 }, -- 羽毛帆布/Feathery Canvas
-    shadowheart = { voidwalk = 1, sanitysucking = 0.5, max = 1 }, -- 暗影心房/Shadow Atrium：Voidwalk + 精神吸取0.5/击 + 炮塔位面防御+5(喂法见 turret_modules)
-    shadowheart_infused = { voidwalk = 1, sanitysucking = 0.5, max = 1 }, -- 附身暗影心房/Possessed Shadow Atrium：同上
+    shadowheart = { voidwalk = 1, sanitysucking = 0.5, devilplant_immune = true, max = 1 }, -- 暗影心房/Shadow Atrium：Voidwalk + 精神吸取0.5/击 + 恶魔植物免疫(为爽而虐) + 炮塔位面防御+5(喂法见 turret_modules)
+    shadowheart_infused = { voidwalk = 1, sanitysucking = 0.5, devilplant_immune = true, max = 1 }, -- 附身暗影心房/Possessed Shadow Atrium：同上
     atrium_key = { voidwalk = 1, not_remove = true }, -- 远古钥匙/Ancient Key
     antlionhat = { walksinkhole = true, stronghead = 1 }, -- 刮地皮头盔/Turf-Raiser Helm
     wagdrone_rolling = { chopwork = 0.2, minework = 0.2, no_move = true },   -- 螨地爬/Terramite(非物品实体：拿背包对地上吞)

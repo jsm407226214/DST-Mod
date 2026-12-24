@@ -449,3 +449,65 @@ AddComponentPostInit("fungusinfection", function(self)
         end)
     end)
 end)
+
+-- ============================================================
+-- 为爽而虐(2hm)联动：吞噬暗影心房/附身暗影心房 → 恶魔植物免疫
+-- (不被恶魔植物诱捕；恶魔果实的精神/精神上限/犯困负面也免疫)
+-- 状态只走现有玩家标签：devourer.lua 装备时 AddPlayerTag(owner, "devilplant_immune")，
+-- 卸下/移除时 RemovePlayerTag；这里的钩子读标签生效。
+-- 为爽而虐没装时：玩家身上没有 forcepickdevilplant2hm，也没有 devil_fruit2hm 实体，
+-- 下面两个钩子自然什么都不做，无需额外检测模组。
+-- ============================================================
+local DEVILPLANT_IMMUNE_TAG = "devilplant_immune"
+
+-- 1) 诱捕：为爽而虐在 AddPlayerPostInit 里给玩家挂 forcepickdevilplant2hm(进入强制采集状态)，
+--    恶魔植物的 onnear 会直接调用它把你拉进采集动作。它赋值的时机受模组加载顺序影响，
+--    所以延后一帧再包一层：带免疫标签时直接拦掉(不进 forcepick2hm 状态，也不会摇出触手)。
+AddPlayerPostInit(function(inst)
+    if not TheWorld.ismastersim then return end
+    inst:DoTaskInTime(0, function()
+        if not inst:IsValid() then return end
+        local orig = inst.forcepickdevilplant2hm
+        if type(orig) ~= "function" or inst._devourer_devilplant_hooked then return end
+        inst._devourer_devilplant_hooked = true
+        inst.forcepickdevilplant2hm = function(self, target)
+            if self:HasTag(DEVILPLANT_IMMUNE_TAG) then return end
+            return orig(self, target)
+        end
+    end)
+end)
+
+-- 2) 恶魔果实(恶魔植物摘下来的产物，标签 devil_fruit2hm)：
+--    原版负面：吃下瞬间 -SANITY_HUGE 精神、mooncap_oneaten 额外扣 30 精神上限(480 秒)+强制犯困；
+--    诅咒还让它丢不掉，想拿出来或腐烂时 perishfn 会强制吃掉(走同一个 eater:Eat → 同一个负面)。
+--    免疫玩家：只拦入口的负面——GetSanity 归零；oneaten(削上限+犯困)整段跳过；
+--    强制吃/自己吃的流程照常走完(果实被消耗掉)，不掉精神上限也不再被放倒。
+AddPrefabPostInitAny(function(inst)
+    if not (TheWorld ~= nil and TheWorld.ismastersim) or not inst:HasTag("devil_fruit2hm") then
+        return
+    end
+    if inst._devourer_devilfruit_patched then return end
+    local edible = inst.components ~= nil and inst.components.edible or nil
+    if edible == nil then return end
+    inst._devourer_devilfruit_patched = true
+
+    local old_GetSanity = edible.GetSanity
+    if type(old_GetSanity) == "function" then
+        edible.GetSanity = function(self, eater, ...)
+            if eater ~= nil and eater:IsValid() and eater:HasTag(DEVILPLANT_IMMUNE_TAG) then
+                return 0
+            end
+            return old_GetSanity(self, eater, ...)
+        end
+    end
+
+    local old_oneaten = edible.oneaten
+    if type(old_oneaten) == "function" then
+        edible.oneaten = function(item, eater, ...)
+            if eater ~= nil and eater:IsValid() and eater:HasTag(DEVILPLANT_IMMUNE_TAG) then
+                return
+            end
+            return old_oneaten(item, eater, ...)
+        end
+    end
+end)

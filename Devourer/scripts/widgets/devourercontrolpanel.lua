@@ -874,10 +874,13 @@ function DevourerControlPanel:CreateDevourListItem(prefab, effect, is_suit, suit
                         -- devourer_utils.debug_print("key:" .. key .. " value:" .. tostring(value) .. " display_text:" .. display_text)
                         tooltip_text = tooltip_text .. display_text .. "\n"
                     end
-                elseif key == "mod" and STRINGS.DP_DEVOURER_HAND.MOD[value] then
-                    -- 处理mod字段
-                    local mod_desc = STRINGS.DP_DEVOURER_HAND.EFFECTS[key] or "模组"
-                    tooltip_text = tooltip_text .. string.format("%s: %s\n", mod_desc, STRINGS.DP_DEVOURER_HAND.MOD[value])
+                elseif key == "mod" and value ~= nil then
+                    -- 处理mod字段（配置里写的是小写 "medal" 之类，字符串表键是大写，这里统一转大写再查）
+                    local mod_name = STRINGS.DP_DEVOURER_HAND.MOD[string.upper(tostring(value))]
+                    if mod_name ~= nil then
+                        local mod_desc = STRINGS.DP_DEVOURER_HAND.EFFECTS[key] or "模组"
+                        tooltip_text = tooltip_text .. string.format("%s: %s\n", mod_desc, mod_name)
+                    end
                 end
             end
         end

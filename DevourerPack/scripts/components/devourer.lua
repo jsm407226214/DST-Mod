@@ -3434,6 +3434,10 @@ function Devourer:EquipUpdate(inst, owner)
         if stats.bwb_fungus_immune then
             self:AddPlayerTag(owner, "bwb_fungus_immune", "毒蕈免疫")
         end
+        -- 为爽而虐联动：吞噬暗影心房/附身暗影心房 → 挂恶魔植物免疫标签(other_patches 里的钩子读这个标签生效)
+        if stats.devilplant_immune then
+            self:AddPlayerTag(owner, "devilplant_immune", "恶魔植物免疫")
+        end
         self:UpdateChessBonus(owner, stats)
         
         if attackother then -- 攻击事件监听
@@ -3951,6 +3955,8 @@ function Devourer:UnEquipUpdate(inst, owner)
         self:RemovePlayerTag(owner, "chessbff")
         -- 深埋之下联动：卸下后摘掉毒蕈免疫标签(other_patches 的钩子会自动释放强制净化)
         self:RemovePlayerTag(owner, "bwb_fungus_immune")
+        -- 为爽而虐联动：卸下后摘掉恶魔植物免疫标签
+        self:RemovePlayerTag(owner, "devilplant_immune")
         self:UpdateChessBonus(owner, nil) -- 棋圣：清掉背包在 clockworktracker 上的那份额度
 
         if inst._onattack then -- 安全移除之前的回调(如果存在)
@@ -4304,6 +4310,7 @@ function Devourer:Upgrade()
         -- cookperson = false,           -- 大厨(不挑食)
         dp_spore_immunity = false,   -- 孢子腐烂免疫
         bwb_fungus_immune = false,   -- 深埋之下：毒蕈孢子与饥饿上限惩罚免疫(吞噬净化护符)
+        devilplant_immune = false,   -- 为爽而虐：恶魔植物诱捕与恶魔果实负面免疫(吞噬暗影心房/附身暗影心房)
         devourer_pack_willow_ember = false, -- 余烬背包
         batdisguise = false,         -- 蝙蝠伪装
         rocky_block_sound = false,   -- 格挡音效
@@ -5701,6 +5708,7 @@ function Devourer:OnRemoveFromEntity()
     local owner = GetWaterWalkOwner(self.inst)
     if owner ~= nil and owner:IsValid() then
         self:RemovePlayerTag(owner, "bwb_fungus_immune")
+        self:RemovePlayerTag(owner, "devilplant_immune")
     end
     if self._waterwalk_mode == WATERWALK_GLIDE then
         self:_DeactivateGlide(owner, false)

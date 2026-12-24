@@ -178,3 +178,61 @@ AddClientModRPCHandler(MOD_NAME, "OnControlUpdated", function(success_int, key, 
     }
     ThePlayer:PushEvent("devourer_control_updated", result)
 end)
+
+-- ============================================================
+-- 吞噬者手杖容器允许“从 2 格缩回 1 格”（钓竿容器：海钓 2 格 ↔ 玻璃竿 1 格）
+-- 原版 Container:SetNumSlots 有 assert(numslots >= self.numslots)，只允许扩容；
+-- 我们切钓竿容器界面时需要收缩，必须在校验前放行（仅对 devourer_hand 生效，其他容器照旧）。
+-- 注意：必须在能力勋章等 mod 包装 container 组件之前执行（Devourer 是第一个加载的 mod）。
+-- ============================================================
+local DevourerContainer = require("components/container")
+if DevourerContainer ~= nil and DevourerContainer.SetNumSlots ~= nil and not DevourerContainer._devourer_shrink_patched then
+    DevourerContainer._devourer_shrink_patched = true
+    local _devourer_old_SetNumSlots = DevourerContainer.SetNumSlots
+    DevourerContainer.SetNumSlots = function(self, numslots, ...)
+        if numslots < self.numslots
+            and self.inst ~= nil
+            and self.inst.prefab == "devourer_hand" then
+            -- 允许收缩：调用方（tool_UpdateRodContainer）已提前把道具取出并迁移，这里只改槽位数
+            self.numslots = numslots
+            return
+        end
+        return _devourer_old_SetNumSlots(self, numslots, ...)
+    end
+end
+
+-- ============================================================
+-- 客户端动作补丁（测试版）
+-- 能力勋章月光锤：为吞噬者手杖（锤/多功能工具形态）补上右键 MEDALSPECIALHAMMER 特殊破坏的可用性判定
+-- ============================================================
+local function DevourerMedalHammerRightClick(inst, doer, target, actions, right)
+    if not right or inst == nil or inst.prefab ~= "devourer_hand" or target == nil then
+        return
+    end
+    local action = GLOBAL.ACTIONS ~= nil and GLOBAL.ACTIONS.MEDALSPECIALHAMMER or nil
+    local tuning = GLOBAL.TUNING_MEDAL
+    if action == nil or tuning == nil or tuning.SPECIAL_HAMMER_LOOT == nil then
+        return
+    end
+    if action.priority == nil or action.priority < 10 then
+        action.priority = 10
+    end
+    if inst.net_medal_hammer_ok == nil or not inst.net_medal_hammer_ok:value() then
+        return
+    end
+    local moon = (GLOBAL.TheWorld ~= nil and GLOBAL.TheWorld.state ~= nil and GLOBAL.TheWorld.state.isfullmoon)
+        or (doer ~= nil and doer:HasTag("inmoonlight"))
+    if not moon then
+        return
+    end
+    if tuning.SPECIAL_HAMMER_LOOT[target.prefab] == nil then
+        return
+    end
+    for i = 1, #actions do
+        if actions[i] == action then
+            return
+        end
+    end
+    table.insert(actions, action)
+end
+AddComponentAction("EQUIPPED", "tool", DevourerMedalHammerRightClick)

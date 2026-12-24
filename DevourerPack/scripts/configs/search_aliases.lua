@@ -348,6 +348,7 @@ local aliases = {
         ["boat_health_buffer"] = { en = "Pirate Captain", cn = "海盗船长" },
         ["bramble_resistant"] = { en = "Gained bramble resistance", cn = "荆棘抗性" },
         ["bwb_fungus_immune"] = { en = "Fungus Immunity (Beneath the World Below)", cn = "毒蕈免疫(深埋之下)" },
+        ["devilplant_immune"] = { en = "Devil Plant Immunity (Shadow World)", cn = "恶魔植物免疫(为爽而虐)" },
         ["bravery_buff"] = { en = "Bravery Buff", cn = "勇气Buff" },
         ["carnivore"] = { en = "Carnivore", cn = "肉食者" },
         ["chaos_bonus"] = { en = "Chaos Bonus+%g (Functional Medal)", cn = "混沌倍率+%g(能力勋章)" },

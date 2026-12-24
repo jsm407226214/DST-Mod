@@ -690,6 +690,7 @@ STRINGS.DP_DevourerPack = {
         hunger = "maximum Hunger+%g",
         dp_spore_immunity = "Spore Rot Immunity",
         bwb_fungus_immune = "Fungus Immunity (Beneath the World Below)",
+        devilplant_immune = "Devil Plant Immunity (Shadow World)",
         devourer_pack_willow_ember = "Willow Ember Pack",
         
 
@@ -790,7 +791,7 @@ STRINGS.DP_DevourerPack.AOE_ATTACK = {
 }
 STRINGS.NAMES.DEVOURER_TURRET_ITEM = "Devourer Turret"
 STRINGS.NAMES.DEVOURER_TURRET = "Devourer Turret"
-STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET_ITEM = "An eyeball turret tamed by the Devourer, black as the abyss.\nDeploy it as a fixed turret; 5 hammer hits pack it back up. Dismantled: 1 day to repair, destroyed: 3. Every ability shares one domain radius, marked by a ring on the ground.\nFeed Deerclops Eyeball (+20) / Scales (+10) / Thick Fur (+10) / Down & Malbatross Feather (+2) for firepower, Guardian's Horn / Thulecite for armour (+800 HP and 15% reduction per level, capped at 75%), Pure Brilliance / Brightshade Husk / Spark Ark for planar attack, Pure Horror / Dreadstone / Shadow Atrium for planar defense.\nFeed a Lightning Rod / Lightning Rod Mast to cancel bolts inside the domain and heal, a Support Pillar or Dreadstone Support Pillar (either one) to keep quake debris off the domain, an Umbralla to block acid rain.\nFeed a Flingomatic / Mosquito Bomb to speed up fire suppression, a Watering Can / One-man Band / fertiliser for auto-farming, Healing Salve / Bandage / Mosquito Sack (+0.1 HP/s each) or Life Giving Amulet (+0.2 HP/s) for in-domain healing, The Lazy Forager / Magiluminescence (+0.05 sanity/s) or Enlightened Crown (+0.1 sanity/s) for in-domain sanity, or an Ice Crystaleyezer Kit / Scaled Furnace to make the field 10°C colder / warmer than ambient (cold also stops plant ignition, heat also prevents ice formation, both = offset). Feed a Lureplant Bulb to stop lureplants and eyeplants from appearing in the field."
+STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET_ITEM = "An eyeball turret tamed by the Devourer, black as the abyss.\nDeploy it as a fixed turret; 5 hammer hits pack it back up.\nDismantled: 1 day to repair, destroyed: 3."
 STRINGS.CHARACTERS.GENERIC.DESCRIBE.DEVOURER_TURRET = "Its eye never stops watching the dark."
 STRINGS.DP_DevourerPack.TURRET_LIMIT = "This pack already holds a turret"
 STRINGS.DP_DevourerPack.TURRET_NEED_RESTART = "Turret prefab is not registered yet. Fully restart the game and try again"

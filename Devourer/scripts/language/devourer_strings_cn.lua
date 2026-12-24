@@ -174,6 +174,9 @@ STRINGS.DP_DEVOURER_HAND = {
         warm = "保温模式开启",
         cool = "隔热模式开启",
     },
+    Charge = {
+        disabled = "尚未解锁冲锋能力（需吞噬冲锋骑枪）",
+    },
     ExtraDamage = {
         disabled = "尚未解锁额外伤害能力",
         open = "额外伤害/攻击倍率/虚灵攻击开启",
@@ -362,6 +365,16 @@ STRINGS.DP_DEVOURER_HAND = {
 
         durability = "耐久度+%d",
         fishtime = "淡水钓鱼时间-%d%%",
+        straintime = "僵持时间+%g秒",
+
+        -- 能力勋章联动
+        shovel_work = "铲子效率+%g%%",
+        hammer_work = "锤子效率+%g%%",
+        use_reduce = "耐久消耗-%g%%",
+        moon_shovel = "月光移植（能力勋章）",
+        moon_hammer = "月光破坏（能力勋章）",
+        moon_bugnet = "月亮孢子捕获（能力勋章）",
+        glass_rod = "玻璃钓竿（能力勋章）",
 
         freeze = "攻击冰冻+%d",
 
@@ -384,7 +397,7 @@ STRINGS.DEVOURER_HAND_TOOL={
 	SCYTHE = "镰刀", 
     BRUSH = "刷子",
 	WATERINGCAN = "浇水壶",
-	FISHINGROD = "淡水鱼竿",
+	FISHINGROD = "吞噬者钓竿",
 	OCEANFISHINGROD = "海钓竿",
 	ORANGESTAFF = "懒人魔杖",
 	GREEFSTAFF = "拆解魔杖",
@@ -398,6 +411,7 @@ STRINGS.DEVOURER_HAND_TOOL={
         disabled = "未解锁，无法切换",
         oceanfishingrod_use = "正在钓鱼，无法切换",
         fishingrod_use = "正在钓鱼，无法切换",
+        fishingrod_disabled = "未解锁吞噬者钓竿（需吞噬淡水钓竿/海钓竿/玻璃钓竿），无法切换",
         mult_four_disabled = "未解锁斧/镐/锤/铲和多功能工具，无法切换",
     },
 }
