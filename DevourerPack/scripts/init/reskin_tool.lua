@@ -75,6 +75,58 @@ local function CycleAppearance(target, caster)
     return true
 end
 
+-- ============================================================
+-- 拦截 SpellCaster 的组件方法（CastSpell / CanCast）
+-- 神话书说/腌笃鲜等 mod 也会重写清洁扫把的 spellcaster:SetSpellFn / SetCanCastFn，
+-- 且它们加载得更晚、不一定链式调用前一个函数，会把本 mod 挂在 spell/can_cast_fn 上的
+-- 换肤入口覆盖掉（表现为扫把对吞噬者背包没反应）。
+-- 把吞噬者背包的判定提高到组件方法层：无论之后谁替换 spell/can_cast_fn 都不受影响。
+-- ============================================================
+local SpellCaster = require("components/spellcaster")
+if SpellCaster ~= nil and not SpellCaster._devourer_pack_reskin_tool_patched then
+    SpellCaster._devourer_pack_reskin_tool_patched = true
+    local old_CastSpell = SpellCaster.CastSpell
+    local old_CanCast = SpellCaster.CanCast
+
+    function SpellCaster:CastSpell(target, pos, doer)
+        local inst = self.inst
+        if inst ~= nil and inst.prefab == "reskin_tool"
+            and target ~= nil and target:HasTag("devourer_pack") then
+            local ok, handled = pcall(CycleAppearance, target, doer)
+            if not ok then
+                Log("CycleAppearance error: %s", tostring(handled))
+            elseif handled then
+                if self.onspellcast ~= nil then
+                    self.onspellcast(inst, target, pos, doer)
+                end
+                if inst:IsValid() then
+                    inst:PushEvent("onspellcast", { target = target, pos = pos, doer = doer })
+                end
+                return
+            end
+            return old_CastSpell(self, target, pos, doer)
+        end
+        return old_CastSpell(self, target, pos, doer)
+    end
+
+    function SpellCaster:CanCast(doer, target, pos)
+        local inst = self.inst
+        if inst ~= nil and inst.prefab == "reskin_tool"
+            and target ~= nil and target:HasTag("devourer_pack") then
+            -- 复用原版 CanCast 的可见/存活等检查，只临时把 can_cast_fn 放行
+            local old_fn = self.can_cast_fn
+            self.can_cast_fn = function() return true end
+            local ok, can_cast, reason = pcall(old_CanCast, self, doer, target, pos)
+            self.can_cast_fn = old_fn
+            if ok then
+                return can_cast, reason
+            end
+            return false
+        end
+        return old_CanCast(self, doer, target, pos)
+    end
+end
+
 AddPrefabPostInit("reskin_tool", function(inst)
     if not TheWorld.ismastersim then return end
     local spellcaster = inst.components.spellcaster

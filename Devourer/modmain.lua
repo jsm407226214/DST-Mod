@@ -210,7 +210,8 @@ local function DevourerMedalHammerRightClick(inst, doer, target, actions, right)
         return
     end
     local action = GLOBAL.ACTIONS ~= nil and GLOBAL.ACTIONS.MEDALSPECIALHAMMER or nil
-    local tuning = GLOBAL.TUNING_MEDAL
+    -- 用 rawget：没装能力勋章时 TUNING_MEDAL 不存在，直接读全局会在 strict.lua 下报错崩溃
+    local tuning = rawget(GLOBAL, "TUNING_MEDAL")
     if action == nil or tuning == nil or tuning.SPECIAL_HAMMER_LOOT == nil then
         return
     end

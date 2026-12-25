@@ -5,7 +5,7 @@ name = isCh and "吞噬者" or "Devourer"
 -- 作者名
 author = "江湖书生敏而好学" 
 -- Mod版本，可以自由设定任何值，但如果要在Steam更新自己的Mod，就必须和已经上传的Mod版本有差别。
-version = "1.2.0"
+version = "1.2.1"
 -- mod描述
 description = isCh and ([[
 [版本: %s]

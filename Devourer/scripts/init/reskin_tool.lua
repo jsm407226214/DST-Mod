@@ -14,22 +14,7 @@ end
 -- local special_build_hats = {
 --     "rabbithat"
 -- }
-AddPrefabPostInit("reskin_tool",
--- 重写清洁扫把
-    function(inst)
-        print("init reskin_tool")
-        if not TheWorld.ismastersim then
-            return
-        end
-        
-        --[[
-        函数功能：支持多Prefab的皮肤轮换（如 tophat -> footballhat -> tophat -> ...）
-        参数说明：
-        - arg1: 玩家（doer）或目标物品（tarItem）
-        - arg2: 目标物品（若arg1是玩家）
-        - prefab_list: 表类型，指定需要轮换的Prefab列表（如 {"tophat", "footballhat"}），这样就可以一个物品切换不同的官方原版物品的皮肤
-        ]]
-        local function Change_Item_Skin(arg1, arg2)
+local function Change_Item_Skin(arg1, arg2)
             -- 参数校验与初始化
             if arg1 == nil then return end
             local doer = arg1
@@ -197,7 +182,72 @@ AddPrefabPostInit("reskin_tool",
             end
         end
 
-        inst.components.spellcaster.spell_old_devourer = inst.components.spellcaster.spell
+-- ============================================================
+-- 拦截 SpellCaster 的组件方法（CastSpell / CanCast）
+-- 神话书说/腌笃鲜等 mod 也会重写清洁扫把的 spellcaster:SetSpellFn / SetCanCastFn，
+-- 且它们加载得更晚、不一定链式调用前一个函数，会把本 mod 挂在 spell/can_cast_fn 上的
+-- 换肤入口整个覆盖掉（表现为扫把对吞噬者物品没反应）。
+-- 把吞噬者物品的判定提高到组件方法层：无论之后谁替换 spell/can_cast_fn 都不受影响。
+-- ============================================================
+local SpellCaster = require("components/spellcaster")
+if SpellCaster ~= nil and not SpellCaster._devourer_reskin_tool_patched then
+    SpellCaster._devourer_reskin_tool_patched = true
+    local old_CastSpell = SpellCaster.CastSpell
+    local old_CanCast = SpellCaster.CanCast
+
+    function SpellCaster:CastSpell(target, pos, doer)
+        local inst = self.inst
+        if inst ~= nil and inst.prefab == "reskin_tool"
+            and target ~= nil and target:HasTag("devourer_item") then
+            local ok, err = pcall(Change_Item_Skin, doer, target)
+            if not ok then
+                print("[Devourer][reskin] Change_Item_Skin error:", err)
+            end
+            if self.onspellcast ~= nil then
+                self.onspellcast(inst, target, pos, doer)
+            end
+            if inst:IsValid() then
+                inst:PushEvent("onspellcast", { target = target, pos = pos, doer = doer })
+            end
+            return
+        end
+        return old_CastSpell(self, target, pos, doer)
+    end
+
+    function SpellCaster:CanCast(doer, target, pos)
+        local inst = self.inst
+        if inst ~= nil and inst.prefab == "reskin_tool"
+            and target ~= nil and target:HasTag("devourer_item") then
+            -- 复用原版 CanCast 的可见/存活等检查，只临时把 can_cast_fn 放行
+            local old_fn = self.can_cast_fn
+            self.can_cast_fn = function() return true end
+            local ok, can_cast, reason = pcall(old_CanCast, self, doer, target, pos)
+            self.can_cast_fn = old_fn
+            if ok then
+                return can_cast, reason
+            end
+            return false
+        end
+        return old_CanCast(self, doer, target, pos)
+    end
+end
+
+AddPrefabPostInit("reskin_tool",
+-- 重写清洁扫把
+    function(inst)
+        print("init reskin_tool")
+        if not TheWorld.ismastersim then
+            return
+        end
+        
+        --[[
+        函数功能：支持多Prefab的皮肤轮换（如 tophat -> footballhat -> tophat -> ...）
+        参数说明：
+        - arg1: 玩家（doer）或目标物品（tarItem）
+        - arg2: 目标物品（若arg1是玩家）
+        - prefab_list: 表类型，指定需要轮换的Prefab列表（如 {"tophat", "footballhat"}），这样就可以一个物品切换不同的官方原版物品的皮肤
+        ]]
+                inst.components.spellcaster.spell_old_devourer = inst.components.spellcaster.spell
         
         inst.components.spellcaster:SetSpellFn(function(tool, target, pos, caster)
             if target and target:HasTag("devourer_item") then

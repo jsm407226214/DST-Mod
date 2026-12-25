@@ -478,7 +478,7 @@ function utils.change_skin(inst)
     if skin.prefab == "orangestaff" then
         -- 移除原版组件（如果已存在并且没有开启传送功能）
         if inst.components.blinkstaff and not (inst.components.devourerhand and inst.components.devourerhand.stats and inst.components.devourerhand.stats.orangestaff) then
-            target:RemoveComponent("blinkstaff")
+            inst:RemoveComponent("blinkstaff")
         end
     end
 end

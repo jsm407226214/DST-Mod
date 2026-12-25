@@ -2520,8 +2520,10 @@ config.tool_spellbook = {
                 local base_min = 4
                 local base_max = 40
                 if has_glass then
-                    base_min = (TUNING_MEDAL ~= nil and TUNING_MEDAL.MEDAL_FISHINGROD ~= nil and TUNING_MEDAL.MEDAL_FISHINGROD.WAIT_TIME_MIN) or 2
-                    base_max = (TUNING_MEDAL ~= nil and TUNING_MEDAL.MEDAL_FISHINGROD ~= nil and TUNING_MEDAL.MEDAL_FISHINGROD.WAIT_TIME_MAX) or 38
+                    local medal_tuning = rawget(GLOBAL, "TUNING_MEDAL")
+                    local rod_tuning = medal_tuning ~= nil and medal_tuning.MEDAL_FISHINGROD or nil
+                    base_min = (rod_tuning ~= nil and rod_tuning.WAIT_TIME_MIN) or 2
+                    base_max = (rod_tuning ~= nil and rod_tuning.WAIT_TIME_MAX) or 38
                 end
                 local minWaitTime = math.max(1, base_min * (1-(stats.fishtime or 0)))
                 local maxWaitTime = math.max(1, base_max * (1-(stats.fishtime or 0)))
