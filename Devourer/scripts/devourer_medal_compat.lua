@@ -141,7 +141,7 @@ local function GetLossPouch(inst, pond, fisher)
     if lure.components.oceanfishingtackle ~= nil and lure.components.oceanfishingtackle.lure_setup ~= nil
         and lure.components.oceanfishingtackle.lure_setup.single_use then
         if pond.prefab == "medal_seapond" or pond.prefab == "medal_spacetime_pond" then
-            local medal_tuning = rawget(GLOBAL, "TUNING_MEDAL")
+            local medal_tuning = rawget(_G, "TUNING_MEDAL")
             local season_chance = (medal_tuning ~= nil and medal_tuning.SEAPOND_SEASON_FISH_CHANCE) or 0.05
             local chance_mult = fisher.medal_fishing_chance_mult or 1
             local chance = season_chance * chance_mult

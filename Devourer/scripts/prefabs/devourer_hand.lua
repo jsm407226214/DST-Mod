@@ -209,12 +209,56 @@ Assets =
     Asset("ATLAS", "images/inventoryimages/devourer_hand.xml"),
 }
 
+-- 玩家主动丢弃(Shift+右键 / DROP)不被手杖防击落拦截
+local old_hand_drop_action = ACTIONS.DROP.fn
+ACTIONS.DROP.fn = function(act)
+    local doer = act and act.doer
+    if doer ~= nil then
+        local prev = doer._devourer_manual_drop
+        doer._devourer_manual_drop = true
+        local ret = old_hand_drop_action(act)
+        doer._devourer_manual_drop = prev
+        return ret
+    end
+    return old_hand_drop_action(act)
+end
+
+-- 手杖自身防击落：链式包装当前 inventory.DropItem，不碰背包的 _OriginalDropItem
+local function make_hand_drop_protection(inst, prev_drop)
+    return function(self, item, wholestack, randomdir, pos, keepoverstacked)
+        local owner = self.inst
+        if item == inst
+            and self:GetEquippedItem(EQUIPSLOTS.HANDS) == inst
+            and owner ~= nil
+            and not owner._devourer_manual_drop
+            and not owner._devourer_switch_character
+            and not owner:HasTag("playerghost")
+            and (owner.components.health == nil or not owner.components.health:IsDead()) then
+            return nil
+        end
+        return prev_drop(self, item, wholestack, randomdir, pos, keepoverstacked)
+    end
+end
+
+local function setup_drop_protection(inst, owner)
+    local inv = owner ~= nil and owner.components.inventory or nil
+    if inv == nil or (inst._devourer_hand_drop_fn ~= nil and inv.DropItem == inst._devourer_hand_drop_fn) then
+        return
+    end
+    inst._devourer_hand_prev_drop = inv.DropItem
+    inst._devourer_hand_drop_fn = make_hand_drop_protection(inst, inv.DropItem)
+    inv.DropItem = inst._devourer_hand_drop_fn
+end
+
 -- 清理掉落事件
 local function cleardrop(inst, owner)
     inst._is_equipped = false
-     if owner.components.inventory ~= nil and owner.components.inventory._OriginalDropItem then
-        owner.components.inventory.DropItem = owner.components.inventory._OriginalDropItem
+    local inv = owner ~= nil and owner.components.inventory or nil
+    if inv ~= nil and inst._devourer_hand_drop_fn ~= nil and inv.DropItem == inst._devourer_hand_drop_fn then
+        inv.DropItem = inst._devourer_hand_prev_drop
     end
+    inst._devourer_hand_drop_fn = nil
+    inst._devourer_hand_prev_drop = nil
      -- 清理事件监听器
     if owner._devourer_head_listeners then
         for _, listener in pairs(owner._devourer_head_listeners) do
@@ -588,6 +632,7 @@ local function devourer_onequip(inst, owner, symbol_override, headbase_hat_overr
         return
     end
     inst._is_equipped = true
+    setup_drop_protection(inst, owner)
     inst._onequip(inst, owner)
     top_showfx_equipped(inst, owner)
 	inst._sepcial_equip(inst, owner)
